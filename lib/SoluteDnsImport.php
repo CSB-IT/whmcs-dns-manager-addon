@@ -33,10 +33,7 @@ final class SoluteDnsImport
      */
     public function plan(): array
     {
-        $zones = [];
-        foreach ($this->dns->zones->all() as $zone) {
-            $zones[$zone->name] = $zone;
-        }
+        $zones = $this->zones();
         $assigned = Capsule::table(Schema::ZONES)->where('owner_type', '<>', Owner::NONE)->pluck('id', 'zone')->all();
         $domains = Capsule::table('tbldomains')->get(['id', 'userid', 'domain', 'status', 'dnsmanagement'])->keyBy('id');
         $services = Capsule::table('tblhosting')->get(['id', 'userid', 'domain', 'domainstatus as status'])->keyBy('id');
@@ -97,10 +94,7 @@ final class SoluteDnsImport
     public function run(int $seconds = 20): array
     {
         $until = microtime(true) + $seconds;
-        $zones = [];
-        foreach ($this->dns->zones->all() as $zone) {
-            $zones[$zone->name] = $zone;
-        }
+        $zones = $this->zones();
         $result = ['imported' => 0, 'left' => 0, 'errors' => []];
         foreach ($this->plan()['ready'] as $name => $owner) {
             if (microtime(true) >= $until) {
@@ -116,5 +110,18 @@ final class SoluteDnsImport
         }
 
         return $result;
+    }
+
+    /** @return array<string, Zone> by name, without those of providers: SoluteDNS wrote only to PowerDNS */
+    private function zones(): array
+    {
+        $zones = [];
+        foreach ($this->dns->zones->all() as $zone) {
+            if (!$this->dns->backends->get($zone->backendId)->capabilities()->assignsNameservers) {
+                $zones[$zone->name] = $zone;
+            }
+        }
+
+        return $zones;
     }
 }

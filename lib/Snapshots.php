@@ -13,6 +13,9 @@ final class Snapshots
     }
 
     /**
+     * A deletion that fails is tried again and again. That only renews the first copy, also when the
+     * failed one has left fewer records in the zone.
+     *
      * @param RecordSet[] $sets
      * @return int|null the id, or null when the settings say to keep nothing
      */
@@ -29,17 +32,37 @@ final class Snapshots
             }
         }
         $owner = $this->ownership->of($zone->name);
-
-        return (int) Capsule::table(Schema::SNAPSHOTS)->insertGetId([
+        $copy = [
             'zone' => $zone->name,
             'backend_id' => $zone->backendId,
             'owner_type' => $owner->type,
             'owner_id' => $owner->id,
-            'records' => json_encode($rows, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE),
+        ];
+        $records = json_encode($rows, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+        $last = Capsule::table(Schema::SNAPSHOTS)->where('zone', $zone->name)->orderByDesc('id')->first();
+        $times = [
             'reason' => mb_substr($reason, 0, 100),
             'created_at' => time(),
             'expires_at' => time() + $days * 86400,
-        ]);
+        ];
+        $since = $this->ownership->since($zone->name);
+        $again = $last && ($last->records === $records
+            || ($since !== null && (int) $last->created_at >= $since && self::within($records, $last->records)));
+        if ($again && array_intersect_key((array) $last, $copy) == $copy) {
+            Capsule::table(Schema::SNAPSHOTS)->where('id', $last->id)->update($times);
+
+            return (int) $last->id;
+        }
+
+        return (int) Capsule::table(Schema::SNAPSHOTS)->insertGetId($copy + ['records' => $records] + $times);
+    }
+
+    /** Whether all of these records are among the others. */
+    private static function within(string $records, string $others): bool
+    {
+        $lines = static fn (string $json): array => array_map(json_encode(...), json_decode($json, true, 512, JSON_THROW_ON_ERROR));
+
+        return array_diff($lines($records), $lines($others)) === [];
     }
 
     public function get(int $id): Snapshot

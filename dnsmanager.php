@@ -1,7 +1,7 @@
 <?php
 /**
  * DNS Manager: DNS zones for the clients of a WHMCS installation, on interchangeable backends
- * (PowerDNS so far), with an internal PHP API for other modules. See README.md.
+ * (PowerDNS, Amazon Route 53, Cloudflare), with an internal PHP API for other modules. See README.md.
  */
 
 if (!defined('WHMCS')) {
@@ -19,7 +19,7 @@ function dnsmanager_config()
 {
     return [
         'name' => 'DNS Manager',
-        'description' => 'DNS zones for clients, on interchangeable backends (PowerDNS), with an internal API for other modules.',
+        'description' => 'DNS zones for clients, on interchangeable backends (PowerDNS, Amazon Route 53, Cloudflare), with an internal API for other modules.',
         'author' => 'CSB IT',
         'language' => 'english',
         'version' => '0.1.0',

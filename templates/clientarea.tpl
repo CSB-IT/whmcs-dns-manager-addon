@@ -76,6 +76,13 @@
 
     <p><a href="{$url|escape:'html'}">&laquo; {$L.back|escape:'html'}</a></p>
 
+    {if $zoneNameservers}
+        <div class="alert alert-info">
+            {$L.zone_nameservers|escape:'html'}
+            {foreach $zoneNameservers as $ns}<strong class="d-block text-break">{$ns|escape:'html'}</strong>{/foreach}
+        </div>
+    {/if}
+
     <div class="card" id="dnsmanagerForm">
         <div class="card-body">
             <h2 class="card-title h4">{if $editing}{$L.edit_title|escape:'html'}{else}{$L.add_title|escape:'html'}{/if}: {$zone.label|escape:'html'}</h2>

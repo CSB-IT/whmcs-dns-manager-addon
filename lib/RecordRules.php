@@ -2,6 +2,7 @@
 
 namespace DnsManager;
 
+use DnsManager\Backend\Capabilities;
 use DnsManager\Exception\ValidationException;
 
 /** What holds for the records of a zone together. */
@@ -32,6 +33,19 @@ final class RecordRules
         }
         if ($record->type === 'CNAME' && $record->name === $zone) {
             throw new ValidationException('CNAME_CONFLICT', 'The zone itself cannot be a CNAME, use ALIAS', 'type');
+        }
+    }
+
+    /** @param RecordSet[] $sets that are to be written into the zone, or deleted if empty */
+    public static function supported(Capabilities $backend, string $zone, array $sets): void
+    {
+        foreach ($sets as $set) {
+            if ($backend->fixed($set->name, $set->type, $zone)) {
+                throw new ValidationException('NS_FIXED', 'The DNS provider sets the nameservers of the zone', 'type');
+            }
+            if ($set->records && !$backend->accepts($set->name, $set->type, $zone)) {
+                throw new ValidationException('INVALID_TYPE', "The DNS server of this zone cannot have a record of type {$set->type} at {$set->name}", 'type');
+            }
         }
     }
 

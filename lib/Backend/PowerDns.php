@@ -28,6 +28,11 @@ final class PowerDns implements DnssecBackend
         $this->base = rtrim($config['url'], '/') . '/api/v1/servers/' . rawurlencode($config['server_id'] ?? 'localhost');
     }
 
+    public static function label(): string
+    {
+        return 'PowerDNS';
+    }
+
     public static function fields(): array
     {
         return [

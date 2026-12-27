@@ -22,6 +22,14 @@ final class Ownership
         return $row ? (int) $row->backend_id : null;
     }
 
+    /** Since when the module has had the zone in its care without a break, or null. */
+    public function since(string $zone): ?int
+    {
+        $row = $this->row($zone);
+
+        return $row ? (int) $row->created_at : null;
+    }
+
     public function assign(string $zone, int $backendId, Owner $owner): void
     {
         $values = ['backend_id' => $backendId, 'owner_type' => $owner->type, 'owner_id' => $owner->id];
@@ -30,6 +38,12 @@ final class Ownership
         } else {
             Capsule::table(Schema::ZONES)->where('zone', $zone)->update($values);
         }
+    }
+
+    /** @return list<string> the names of the zones assigned to somebody on this backend */
+    public function zonesOn(int $backendId): array
+    {
+        return Capsule::table(Schema::ZONES)->where('backend_id', $backendId)->where('owner_type', '<>', Owner::NONE)->orderBy('zone')->pluck('zone')->all();
     }
 
     public function forget(string $zone): void

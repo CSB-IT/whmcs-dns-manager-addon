@@ -3,7 +3,9 @@
 namespace DnsManager;
 
 use DnsManager\Backend\Backend;
+use DnsManager\Backend\Cloudflare;
 use DnsManager\Backend\PowerDns;
+use DnsManager\Backend\Route53;
 use DnsManager\Exception\BackendUnavailable;
 use DnsManager\Exception\DnsException;
 use WHMCS\Database\Capsule;
@@ -12,7 +14,7 @@ use WHMCS\Database\Capsule;
 class Backends
 {
     /** A new backend is a class and a line here. */
-    public const TYPES = ['powerdns' => PowerDns::class];
+    public const TYPES = ['powerdns' => PowerDns::class, 'route53' => Route53::class, 'cloudflare' => Cloudflare::class];
 
     /** @var array<int, Backend> */
     private array $open = [];
@@ -34,7 +36,7 @@ class Backends
         return $this->open[$id] ??= $this->open($this->row($id));
     }
 
-    /** @return list<string> the nameservers new zones of the backend get, the primary first */
+    /** @return list<string> the nameservers new zones of the backend get, the primary first; none if the provider picks them */
     public function nameservers(int $id): array
     {
         return json_decode((string) $this->row($id)->nameservers, true) ?: [];

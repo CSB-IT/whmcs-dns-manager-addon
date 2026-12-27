@@ -1,6 +1,7 @@
 <?php
 /** The client area and admin pages, their texts, and the hooks; part of run.php. */
 
+use DnsManager\Backend\Cloudflare;
 use DnsManager\Backends;
 use DnsManager\Dns;
 use DnsManager\Lang as Texts;
@@ -214,7 +215,7 @@ test('the record editor of the client area', function () {
 });
 
 test('clients create the missing zone of a domain', function () {
-    fresh();
+    [$one] = fresh();
     (new Templates())->save(0, '{domain} TXT hello');
     login(1);
     $id = domain(1, 'árvíz.com', 'Active', ['dnsmanagement' => 1]);
@@ -235,6 +236,10 @@ test('clients create the missing zone of a domain', function () {
     check('created', ['zone', 'The DNS zone has been created.', "domain #$id"], [$page['mode'], $page['done'], owner('árvíz.com')]);
     check('from the template', [Name::zone('árvíz.com') . ' TXT hello'], listing(Name::zone('árvíz.com')));
     check('from the page of the domain', 'zone', clientPage(['domainid' => $id])['mode']);
+    unset($one->data[Name::zone('árvíz.com')]);
+    $page = clientPage(['zone' => Name::zone('árvíz.com')]);
+    check('gone from its server: offered again', ['There is no DNS zone here that you can manage.', [[$id, true]]], [$page['error'], array_map(static fn ($row) => [$row['id'], $row['wanted']], $page['free'])]);
+    check('created again', 'zone', clientPage([], ['action' => 'create_zone', 'domainid' => $id])['mode']);
 });
 
 test('admin pages', function () {
@@ -317,6 +322,40 @@ test('admin pages', function () {
     check('no nameservers', true, str_contains(adminPage(['view' => 'backends'], ['nameservers' => ' '] + $server), 'at least one nameserver'));
     Dns::instance()->backends->save('Local', 'powerdns', ['url' => 'http://127.0.0.1:1', 'api_key' => 'topsecret'], ['ns1.example.net'], true);
     check('shown without the key', [true, false], [str_contains($html = adminPage(['view' => 'backends']), 'http://127.0.0.1:1'), str_contains($html, 'topsecret')]);
+
+    // the other types
+    $html = adminPage(['view' => 'backends', 'type' => 'cloudflare']);
+    check('form of the type', [true, true, false], [str_contains($html, 'config_account_id'), str_contains($html, 'name="type" value="cloudflare"'), str_contains($html, 'config_access_key_id')]);
+    check('one field for nameservers, of PowerDNS', 1, substr_count($html, 'name="nameservers"'));
+    $new = ['action' => 'save', 'id' => '', 'type' => 'cloudflare', 'name' => '', 'config_api_token' => 'topsecret', 'config_account_id' => 'wrong'];
+    $html = adminPage(['view' => 'backends'], $new);
+    check('refused: shown again with its type', [true, true, false], [str_contains($html, 'has 32 characters'), str_contains($html, 'value="wrong"'), str_contains($html, 'topsecret')]);
+    check('a setting is missing', true, str_contains(adminPage(['view' => 'backends'], ['type' => 'route53', 'config_access_key_id' => 'x'] + $new), 'Secret access key is missing'));
+    $id = Dns::instance()->backends->save('AWS', 'route53', ['access_key_id' => 'AKID', 'secret_access_key' => 'topsecret', 'delegation_set_id' => ''], []);
+    check('its type cannot be changed', true, str_contains(adminPage(['view' => 'backends'], ['id' => (string) $id, 'config_access_key_id' => ''] + $new), 'Access key ID is missing'));
+});
+
+test('pages of a zone whose nameservers the provider picks', function () {
+    [$one] = fresh();
+    $api = new FakeCloudflare();
+    $cloudflare = new Cloudflare(FakeCloudflare::CONFIG, $api);
+    Dns::use(new Dns(new FakeBackends([1 => $cloudflare]), lock: Dns::instance()->lock));
+    $id = domain(1, 'example.com');
+    Dns::zones()->create('example.com', [Record::a('example.com', '192.0.2.1')], Owner::domain($id));
+    login(1);
+    Capsule::table('tbldomains')->where('id', $id)->update(['dnsmanagement' => 1, 'status' => 'Active']);
+    Capsule::table('tbladdonmodules')->insert(['module' => 'dnsmanager', 'setting' => 'client_edit_ns', 'value' => 'on']);
+    Dns::use(new Dns(Dns::instance()->backends, lock: Dns::instance()->lock));
+    $page = clientPage(['zone' => 'example.com']);
+    check('client: nameservers', [['bob.ns.cloudflare.com', 'lola.ns.cloudflare.com'], true], [$page['zoneNameservers'], str_contains($page['html'], 'exactly these nameservers')]);
+    check('client: only the A record can be edited', ['A'], array_column(array_filter($page['rows'], static fn (array $row): bool => $row['editable']), 'type'));
+    check('client: no TTL of a week', false, isset($page['ttls'][604800]));
+    check('client: no SPF, but ALIAS', [false, true], [in_array('SPF', $page['types'], true), in_array('ALIAS', $page['types'], true)]);
+    $page = clientPage(['zone' => 'example.com'], ['action' => 'add', 'zone' => 'example.com', 'name' => '@', 'type' => 'NS', 'priority' => '', 'content' => 'ns.example.net', 'ttl' => '3600']);
+    check('client: a nameserver is refused', 'The nameservers of the zone cannot be changed here.', $page['error']);
+    $html = adminPage(['view' => 'zone', 'zone' => 'example.com']);
+    check('staff: nameservers, and none from a file', [true, false], [str_contains($html, 'exactly these: bob.ns.cloudflare.com, lola.ns.cloudflare.com'), str_contains($html, 'name="ns"')]);
+    check('staff: DNSSEC', true, str_contains($html, 'Sign the zone'));
 });
 
 test('hooks', function () {

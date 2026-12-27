@@ -22,6 +22,7 @@ namespace {
     require __DIR__ . '/vendor/autoload.php';
     require __DIR__ . '/../lib/autoload.php';
     require __DIR__ . '/MemoryBackend.php';
+    require __DIR__ . '/FakeCloudflare.php';
 
     function logActivity($message, $clientId = 0): void
     {

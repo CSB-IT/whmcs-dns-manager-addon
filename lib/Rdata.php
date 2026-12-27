@@ -21,6 +21,9 @@ final class Rdata
     /** Types with one host name at the end, and the number of integers before it. */
     private const HOST_TYPES = ['ALIAS' => 0, 'CNAME' => 0, 'NS' => 0, 'PTR' => 0, 'MX' => 1, 'SRV' => 3];
 
+    /** What a provider has in place of records: listed under this type, but not DNS. */
+    public const PSEUDO_TYPES = ['AWS'];
+
     private const MAX_LENGTH = 4096;
 
     /** Checks what somebody entered and returns its canonical form. */
@@ -75,6 +78,9 @@ final class Rdata
             $parts = preg_split('/\s+/', $content, 3);
             if (isset($parts[1])) {
                 $parts[1] = Name::canonical($parts[1]);
+            }
+            if (isset($parts[2])) {
+                $parts[2] = self::plainParameters($parts[2]);
             }
 
             return implode(' ', $parts);
@@ -139,6 +145,18 @@ final class Rdata
         ), $m[1]));
     }
 
+    /** Puts quotation marks around the values of HTTPS and SVCB parameters, as the APIs of some providers show them. */
+    public static function quoteParameters(string $content): string
+    {
+        return preg_replace('/(?<= )([a-z0-9-]+)=(?!\d+(?: |$))([^" ]+)/i', '$1="$2"', $content);
+    }
+
+    /** One of the two ways to write the parameters of HTTPS and SVCB records: with no quotation marks that are not needed. */
+    private static function plainParameters(string $parameters): string
+    {
+        return preg_replace('/(?<!\S)([a-z0-9-]+)="([^"\\\\\s;()]+)"(?!\S)/i', '$1=$2', $parameters);
+    }
+
     private static function hostRecord(string $type, string $content): string
     {
         $count = self::HOST_TYPES[$type];
@@ -193,6 +211,9 @@ final class Rdata
         }
         $parts[0] = self::integer($type, $parts[0], 65535);
         $parts[1] = $parts[1] === '.' ? '.' : Name::host($parts[1]);
+        if (isset($parts[2])) {
+            $parts[2] = self::plainParameters($parts[2]);
+        }
 
         return implode(' ', $parts);
     }

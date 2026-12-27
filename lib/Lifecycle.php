@@ -43,8 +43,9 @@ final class Lifecycle
     }
 
     /**
-     * Who else could have the zone, the best first: a domain or service that is not over, the services
-     * only if their product has a template. Active domains come first, then what is the client's own.
+     * Who else could have the zone, the best first: a domain or service that is not over. Services
+     * need a product with a template, unless they follow another service of the same client: such a
+     * zone may have been made by another module. Active domains come first, then what is the client's own.
      *
      * @return list<array{owner: Owner, own: bool, active: bool, product: int}> active: an Active domain
      */
@@ -52,7 +53,8 @@ final class Lifecycle
     {
         $heirs = [];
         $domains = $this->dns->ownership->domains($zone);
-        $services = array_filter($this->dns->ownership->services($zone), fn (object $row): bool => $this->templates->has((int) $row->packageid));
+        $services = array_filter($this->dns->ownership->services($zone), fn (object $row): bool => $this->templates->has((int) $row->packageid)
+            || ($except->type === Owner::SERVICE && (int) $row->userid === $client));
         foreach ([...$domains, ...$services] as $row) {
             $isDomain = isset($row->status);
             $status = $isDomain ? $row->status : $row->domainstatus;

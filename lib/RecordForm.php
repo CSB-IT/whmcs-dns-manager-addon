@@ -2,6 +2,7 @@
 
 namespace DnsManager;
 
+use DnsManager\Backend\Capabilities;
 use DnsManager\Exception\ValidationException;
 
 /** Records as people see and enter them in the editors of the client and the admin area. */
@@ -108,12 +109,16 @@ final class RecordForm
      * @param Record[] $records
      * @return list<array> fields() of each, without the SOA
      */
-    public static function rows(array $records, string $zone): array
+    public static function rows(array $records, string $zone, Capabilities $backend): array
     {
         $records = array_filter($records, static fn (Record $record): bool => $record->type !== 'SOA');
         $key = static fn (Record $r): array => [$r->name !== $zone, implode('.', array_reverse(explode('.', $r->name))), $r->type !== 'NS', $r->type, $r->content];
         usort($records, static fn (Record $a, Record $b): int => $key($a) <=> $key($b));
 
-        return array_map(static fn (Record $record): array => self::fields($record, $zone), $records);
+        return array_map(static function (Record $record) use ($zone, $backend): array {
+            $fields = self::fields($record, $zone);
+
+            return ['editable' => $fields['editable'] && !$backend->fixed($record->name, $record->type, $zone)] + $fields;
+        }, $records);
     }
 }

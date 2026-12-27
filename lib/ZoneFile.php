@@ -10,7 +10,7 @@ final class ZoneFile
     /** Before the line of a disabled record: a comment for other software. */
     public const DISABLED = '; disabled: ';
 
-    /** @param RecordSet[] $sets */
+    /** @param RecordSet[] $sets those that are not DNS become comments */
     public static function write(string $zone, array $sets): string
     {
         $order = static fn (RecordSet $set): array => [
@@ -24,7 +24,11 @@ final class ZoneFile
         $lines = ['$ORIGIN ' . $zone . '.'];
         foreach ($sets as $set) {
             foreach ($set->records as $record) {
-                $lines[] = ($record->disabled ? self::DISABLED : '') . $record->line();
+                $lines[] = match (true) {
+                    in_array($record->type, Rdata::PSEUDO_TYPES, true) => "; {$record->name}. {$record->type} {$record->content}",
+                    $record->disabled => self::DISABLED . $record->line(),
+                    default => $record->line(),
+                };
             }
         }
 

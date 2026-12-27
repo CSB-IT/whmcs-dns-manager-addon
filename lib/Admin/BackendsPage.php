@@ -22,9 +22,10 @@ final class BackendsPage extends Page
         if ($action !== 'save') {
             return parent::post($action);
         }
-        $type = Input::post('type');
+        $saved = $id === null ? null : $this->dns->backends->settings($id);
+        $type = $saved['type'] ?? Input::post('type');
         $class = Backends::TYPES[$type] ?? throw new DnsException('Unknown type');
-        $old = $id === null ? [] : $this->dns->backends->settings($id)['config'];
+        $old = $saved['config'] ?? [];
         $config = [];
         foreach ($class::fields() as $key => $field) {
             $value = trim(Input::post("config_$key"));
@@ -33,19 +34,26 @@ final class BackendsPage extends Page
                 $field['secret'] => $old[$key] ?? '',
                 default => $field['default'],
             };
-            if ($config[$key] === '') {
+            if ($config[$key] === '' && !($field['optional'] ?? false)) {
                 throw new ValidationException('EMPTY_SETTING', "{$field['label']} is missing", $key);
             }
         }
         $nameservers = preg_split('/[\s,]+/', Input::post('nameservers'), -1, PREG_SPLIT_NO_EMPTY);
-        if (!$nameservers) {
+        $backend = new $class($config);
+        if ($backend->capabilities()->assignsNameservers) {
+            $nameservers = [];
+        } elseif (!$nameservers) {
             throw new ValidationException('NS_REQUIRED', 'Give at least one nameserver', 'nameservers');
         }
-        (new $class($config))->check();
-        $name = trim(Input::post('name')) ?: $type;
+        $backend->check();
+        $lost = $id === null ? [] : array_diff($this->dns->ownership->zonesOn($id), array_column($backend->zones(), 'name'));
+        $name = trim(Input::post('name')) ?: $class::label();
         $this->dns->backends->save($name, $type, $config, $nameservers, $this->dns->backends->ids() === [] || Input::post('default') === '1', $id);
 
-        return ["The DNS server \"$name\" answers, and was saved.", ['backends']];
+        $warning = $lost ? ' But it does not have, or does not show, ' . count($lost) . ' of the zones that WHMCS has there: '
+            . implode(', ', array_slice($lost, 0, 5)) . (count($lost) > 5 ? '...' : '') . '. Check the account and the rights.' : '';
+
+        return ["The DNS server \"$name\" answers, and was saved.$warning", ['backends']];
     }
 
     public function show(): void
@@ -57,7 +65,9 @@ final class BackendsPage extends Page
         foreach ($ids as $id) {
             $this->server($id, $this->dns->backends->settings($id));
         }
-        $this->server(null, ['name' => '', 'type' => array_key_first(Backends::TYPES), 'config' => [], 'nameservers' => [], 'default' => false]);
+        $type = Input::isPost() && Input::post('id') === '' ? Input::post('type') : Input::get('type');
+        $type = isset(Backends::TYPES[$type]) ? $type : array_key_first(Backends::TYPES);
+        $this->server(null, ['name' => '', 'type' => $type, 'config' => [], 'nameservers' => [], 'default' => false]);
     }
 
     /** @param array{name: string, type: string, config: array, nameservers: list<string>, default: bool} $server */
@@ -67,13 +77,17 @@ final class BackendsPage extends Page
         $again = Input::isPost() && Input::post('action') === 'save' && Input::post('id') === (string) $id;
         $value = static fn (string $field, string $saved): string => $again ? Input::post($field) : $saved;
         $unchanged = $id === null ? '' : ' placeholder="unchanged"';
-        $rows = ['Name' => self::input('name', $value('name', $server['name']))];
-        foreach (Backends::TYPES[$server['type']]::fields() as $key => $field) {
+        $class = Backends::TYPES[$server['type']];
+        $fields = $class::fields();
+        $rows = ['Type' => $id === null ? $this->types($server['type']) : Html::e($class::label()), 'Name' => self::input('name', $value('name', $server['name']))];
+        foreach ($fields as $key => $field) {
             $rows[$field['label']] = $field['secret']
                 ? '<input type="password" name="' . Html::e("config_$key") . '" class="form-control input-inline" autocomplete="new-password"' . $unchanged . '> ' . Html::e($field['help'])
                 : self::input("config_$key", $value("config_$key", $server['config'][$key] ?? $field['default']), 'size="40"') . ' ' . Html::e($field['help']);
         }
-        $rows['Nameservers'] = self::textarea('nameservers', $value('nameservers', implode("\n", $server['nameservers'])), 3, 'placeholder="ns1.example.com"') . ' One per line, the primary first. For the NS records of new zones.';
+        $rows['Nameservers'] = (new $class($server['config'] + array_map(static fn (array $field): string => $field['default'], $fields)))->capabilities()->assignsNameservers
+            ? 'The provider picks them, for each zone. The page of a zone shows them.'
+            : self::textarea('nameservers', $value('nameservers', implode("\n", $server['nameservers'])), 3, 'placeholder="ns1.example.com"') . ' One per line, the primary first. For the NS records of new zones.';
         if ($id !== null) {
             $rows['New zones'] = '<label class="checkbox-inline"><input type="checkbox" name="default" value="1"' . ($server['default'] ? ' checked' : '') . '> are created here</label>';
         }
@@ -83,5 +97,16 @@ final class BackendsPage extends Page
         if ($id !== null) {
             echo '<br>' . $this->form(['backends'], ['action' => 'test', 'id' => $id], self::submit('Test', 'btn-default btn-sm'));
         }
+    }
+
+    /** The types a new server can have, as links to the form of each. */
+    private function types(string $chosen): string
+    {
+        $links = [];
+        foreach (Backends::TYPES as $type => $class) {
+            $links[] = $type === $chosen ? '<strong>' . Html::e($class::label()) . '</strong>' : $this->link($class::label(), 'backends', ['type' => $type]);
+        }
+
+        return implode(' | ', $links);
     }
 }

@@ -7,11 +7,16 @@ use DnsManager\Exception\ZoneNotFound;
 use DnsManager\Record;
 use DnsManager\RecordSet;
 
-/** What every backend has to do. Leaves nothing behind. */
-function backendContract(string $label, Backend $backend): void
+/**
+ * What every backend has to do. Leaves nothing behind.
+ *
+ * @param string|null $name for a provider that only takes registered domains: one that it does not have yet
+ */
+function backendContract(string $label, Backend $backend, ?string $name = null): void
 {
-    $name = 'contract-' . bin2hex(random_bytes(4)) . '.test';
-    $basic = static fn (): array => RecordSet::group([
+    $name ??= 'contract-' . bin2hex(random_bytes(4)) . '.test';
+    $can = $backend->capabilities();
+    $basic = static fn (): array => $can->assignsNameservers ? [] : RecordSet::group([
         Record::stored($name, 'SOA', "ns1.example.net. hostmaster.$name. 2020010101 3600 900 604800 3600", 3600),
         Record::of($name, 'NS', 'ns1.example.net'),
         Record::of($name, 'NS', 'ns2.example.net'),
@@ -27,7 +32,7 @@ function backendContract(string $label, Backend $backend): void
         return [];
     };
 
-    test("$label: zones", function () use ($backend, $name, $basic, $contents) {
+    test("$label: zones", function () use ($backend, $can, $name, $basic, $contents) {
         $backend->check();
         check('an unknown zone is null', null, $backend->findZone($name));
         $zone = $backend->createZone($name, $basic());
@@ -35,22 +40,27 @@ function backendContract(string $label, Backend $backend): void
         check('found', $zone->id, $backend->findZone($name)?->id);
         check('a name below it is not a zone', null, $backend->findZone("www.$name"));
         check('listed', true, in_array($name, array_map(static fn ($z) => $z->name, $backend->zones()), true));
-        check('NS', ['ns1.example.net', 'ns2.example.net'], $contents($name, 'NS'));
-        check('SOA', 1, count($contents($name, 'SOA')));
+        $nameservers = $contents($name, 'NS');
+        if ($can->assignsNameservers) {
+            check('NS of the provider', true, count($nameservers) >= 2);
+        } else {
+            check('NS', ['ns1.example.net', 'ns2.example.net'], $nameservers);
+            check('SOA', 1, count($contents($name, 'SOA')));
+        }
         fails('created twice', ZoneExists::class, static fn () => $backend->createZone($name, $basic()));
         $backend->adoptZone($zone);
-        check('nothing lost by adopting', ['ns1.example.net', 'ns2.example.net'], $contents($name, 'NS'));
+        check('nothing lost by adopting', $nameservers, $contents($name, 'NS'));
     });
 
-    test("$label: every record type survives a round trip", function () use ($backend, $name, $contents) {
-        $records = [
+    test("$label: every record type survives a round trip", function () use ($backend, $can, $name, $contents) {
+        $records = array_filter([
             Record::a("a.$name", '192.0.2.1'),
             Record::a("*.wild.$name", '192.0.2.2'),
             Record::of("a.$name", 'AAAA', '2001:DB8:0::1'),
             Record::of($name, 'ALIAS', 'target.example.net'),
             Record::of($name, 'CAA', '0 issue "letsencrypt.org"'),
             Record::cname("c.$name", 'Target.Example.net.'),
-            Record::of("h.$name", 'HTTPS', '1 . alpn=h2'),
+            Record::of("h.$name", 'HTTPS', '1 . alpn=h2,h3 port=8443'),
             Record::mx($name, 10, 'mail.example.net'),
             Record::mx("nomail.$name", 0, '.'),
             Record::of("sub.$name", 'NS', 'ns.example.net'),
@@ -61,7 +71,7 @@ function backendContract(string $label, Backend $backend): void
             Record::txt($name, 'v=spf1 -all'),
             Record::txt("odd.$name", 'a "quoted" \\ back; slash árvíz'),
             Record::txt("dkim._domainkey.$name", 'v=DKIM1; k=rsa; p=' . str_repeat('Ab1+/', 90)),
-        ];
+        ], static fn (Record $record): bool => $can->holds($record, $name));
         $zone = $backend->findZone($name);
         $backend->apply($zone, RecordSet::group($records));
         foreach ($records as $record) {

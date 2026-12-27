@@ -3,6 +3,7 @@
 namespace DnsManager;
 
 use DnsManager\Backend\Backend;
+use DnsManager\Exception\DnsException;
 use DnsManager\Exception\RecordNotFound;
 use DnsManager\Exception\ValidationException;
 
@@ -64,6 +65,7 @@ final class Records
     public function put(Record $record, string $source): bool
     {
         RecordRules::inZone($this->zone->name, $record);
+        $record = $record->withTtl(min($record->ttl, $this->backend->capabilities()->maxTtl));
 
         return $this->write('record put', $source, function (RecordList $list) use ($record): bool {
             $same = $list->ofSet($record->name, $record->type);
@@ -195,7 +197,15 @@ final class Records
             $result = $change($list);
             $changed = $list->changedSets();
             if ($changed) {
-                $this->backend->apply($this->zone->remote, $changed);
+                RecordRules::supported($this->backend->capabilities(), $this->zone->name, $changed);
+                try {
+                    $this->backend->apply($this->zone->remote, $changed);
+                } catch (DnsException $e) {
+                    if ($e->partly) {
+                        $this->audit->log($this->zone->name, "$action, only a part", $source, $list->difference());
+                    }
+                    throw $e;
+                }
                 $this->audit->log($this->zone->name, $action, $source, $list->difference());
             }
 

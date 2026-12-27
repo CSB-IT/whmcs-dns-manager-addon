@@ -26,7 +26,8 @@ final class ZoneImport
 
     /**
      * The SOA, records of types the module cannot write, and the NS records that $ns leaves out stay
-     * as they are in the zone.
+     * as they are in the zone. What the DNS server of the zone cannot have is skipped: record types,
+     * disabled records, and nameservers of the zone if the provider picks them.
      *
      * @return array{imported: int, skipped: int}
      * @throws ValidationException with the number of the wrong line; nothing is changed then
@@ -35,8 +36,9 @@ final class ZoneImport
     {
         $skipped = [];
         $all = ZoneFile::read($zone->name, $text, $defaultTtl, skipped: $skipped);
-        $records = array_values(array_filter($all, static fn (Record $record): bool => $record->type !== 'NS'
-            || $ns === self::NS_ALL || ($ns === self::NS_SUBDOMAINS && $record->name !== $zone->name)));
+        $backend = Dns::instance()->backends->get($zone->backendId)->capabilities();
+        $records = array_values(array_filter($all, static fn (Record $record): bool => $backend->holds($record, $zone->name) && ($record->type !== 'NS'
+            || $ns === self::NS_ALL || ($ns === self::NS_SUBDOMAINS && $record->name !== $zone->name))));
         if (!$records) {
             throw new ValidationException('EMPTY_IMPORT', 'There are no records to import', self::TEXT);
         }

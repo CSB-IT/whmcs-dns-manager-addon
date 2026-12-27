@@ -16,10 +16,13 @@ use DnsManager\RecordSet;
  */
 interface Backend
 {
+    /** Its name, for the admin page. */
+    public static function label(): string;
+
     /**
      * The settings the backend is created with, for the admin page.
      *
-     * @return array<string, array{label: string, help: string, default: string, secret: bool}>
+     * @return array<string, array{label: string, help: string, default: string, secret: bool, optional?: bool}>
      */
     public static function fields(): array;
 
@@ -32,7 +35,9 @@ interface Backend
     public function zones(): array;
 
     /**
-     * @param RecordSet[] $sets everything the zone starts with, SOA and NS included
+     * If the records are refused, no zone is left behind.
+     *
+     * @param RecordSet[] $sets everything the zone starts with, SOA and NS included unless the backend makes them
      * @throws ZoneExists
      */
     public function createZone(string $name, array $sets): RemoteZone;

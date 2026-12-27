@@ -2,6 +2,7 @@
 
 namespace DnsManager\Admin;
 
+use DnsManager\Backend\Capabilities;
 use DnsManager\Dns;
 use DnsManager\Exception\ValidationException;
 use DnsManager\Exception\ZoneNotFound;
@@ -47,7 +48,7 @@ final class ZonePage extends Page
                     self::SOURCE
                 );
 
-                return ["{$result['imported']} record(s) imported" . ($result['skipped'] ? ", {$result['skipped']} skipped (NS records of the zone, or types that are not supported)." : '.'), $here];
+                return ["{$result['imported']} record(s) imported" . ($result['skipped'] ? ", {$result['skipped']} skipped (NS records of the zone, or what the DNS server does not support)." : '.'), $here];
             case 'assign':
                 $owner = $this->chosenOwner();
                 $this->dns->zones->adopt($zone, $owner, self::SOURCE);
@@ -85,8 +86,12 @@ final class ZonePage extends Page
             echo '<div class="errorbox">' . Html::e("The automation will delete this zone with its next run ($owner: $ending), unless another domain or service has the name. Assign it to the client to keep it.") . '</div>';
         }
 
-        $rows = RecordForm::rows(Dns::records($zone)->all(), $zone->name);
-        $this->editor($rows, $url);
+        if ($this->backend($zone)->assignsNameservers) {
+            echo self::info('The DNS provider picked the nameservers of this zone. The domain has to use exactly these: ' . implode(', ', $this->dns->zones->nameservers($zone)));
+        }
+
+        $rows = RecordForm::rows(Dns::records($zone)->all(), $zone->name, $this->backend($zone));
+        $this->editor($rows, $zone, $url);
         $this->records($rows, $zone, $url);
         $this->owner($zone, $url);
         $this->dnssec($zone, $url);
@@ -113,8 +118,14 @@ final class ZonePage extends Page
                 ZoneImport::MERGE => 'Merge: overwrite records of the same name and type, keep the others',
                 ZoneImport::REPLACE => 'Replace: delete everything that is not in the file',
             ], $again ? Input::post('mode') : ZoneImport::MERGE),
+        ] + ($this->backend($zone)->assignsNameservers ? [] : [
             'Nameservers' => '<label class="checkbox-inline"><input type="checkbox" name="ns" value="1"' . ($again && Input::post('ns') === '1' ? ' checked' : '') . '> Also take over the NS records of the zone itself</label>',
-        ]) . self::submit('Import'), 'Import the records? With "Replace", everything that is not in the file is deleted.', upload: true);
+        ])) . self::submit('Import'), 'Import the records? With "Replace", everything that is not in the file is deleted.', upload: true);
+    }
+
+    private function backend(Zone $zone): Capabilities
+    {
+        return $this->dns->backends->get($zone->backendId)->capabilities();
     }
 
     private function zone(): Zone
@@ -124,13 +135,13 @@ final class ZonePage extends Page
         return $this->dns->zones->find($name) ?? throw new ZoneNotFound("The zone \"$name\" is not on the DNS server");
     }
 
-    private function editor(array $rows, array $url): void
+    private function editor(array $rows, Zone $zone, array $url): void
     {
         $posted = Input::isPost() && in_array(Input::post('action'), ['add', 'edit'], true);
         $id = $posted ? Input::post('id') : Input::get('edit');
         $edited = current(array_filter($rows, static fn (array $row): bool => $row['id'] === $id && $row['editable'])) ?: null;
         $form = $posted ? RecordForm::posted() : ($edited ?? RecordForm::blank($this->dns->settings->int('default_ttl')));
-        $types = array_unique([...RecordForm::TYPES, $form['type']]);
+        $types = array_unique([...array_intersect(RecordForm::TYPES, $this->backend($zone)->types), $form['type']]);
         echo self::heading($edited ? 'Edit record' : 'New record');
         echo $this->form($url, $edited ? ['action' => 'edit', 'id' => $id] : ['action' => 'add'], self::fields([
             'Name' => self::input('name', $form['name'], 'placeholder="@"'),
@@ -193,7 +204,7 @@ final class ZonePage extends Page
 
     private function dnssec(Zone $zone, array $url): void
     {
-        if (!$this->dns->backends->get($zone->backendId)->capabilities()->dnssec) {
+        if (!$this->backend($zone)->dnssec) {
             return;
         }
         $status = Dns::dnssec($zone);

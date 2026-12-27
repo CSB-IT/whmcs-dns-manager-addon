@@ -85,9 +85,12 @@ final class Record
         return $this->id() === $other->id();
     }
 
-    public function presentation(): string
+    /** @param bool $quotedParameters as 'alpn="h2"' in HTTPS and SVCB records, which means the same */
+    public function presentation(bool $quotedParameters = false): string
     {
-        return Rdata::toPresentation($this->type, $this->content);
+        $text = Rdata::toPresentation($this->type, $this->content);
+
+        return $quotedParameters && ($this->type === 'HTTPS' || $this->type === 'SVCB') ? Rdata::quoteParameters($text) : $text;
     }
 
     /** A zone file line. */

@@ -5,13 +5,20 @@
  *
  *     PDNS_URL=http://127.0.0.1:8081 PDNS_KEY=... php tests/integration.php
  *
- * MYSQL_PORT adds the MySQL tests; that database must be empty.
+ * MYSQL_PORT adds the MySQL tests; that database must be empty. AWS_EMULATOR is the address of a moto
+ * server. The real providers are only asked when their variables are set; the test creates one zone in
+ * that account, and deletes it again:
+ *
+ *     AWS_KEY_ID, AWS_SECRET         Route 53
+ *     CF_TOKEN, CF_ACCOUNT, CF_ZONE  Cloudflare; CF_ZONE is a registered domain that has no zone there yet
  */
 
 require __DIR__ . '/bootstrap.php';
 require __DIR__ . '/contract.php';
 
+use DnsManager\Backend\Cloudflare;
 use DnsManager\Backend\PowerDns;
+use DnsManager\Backend\Route53;
 use DnsManager\Dns;
 use DnsManager\Exception\BackendUnavailable;
 use DnsManager\Record;
@@ -31,11 +38,22 @@ if (($argv[1] ?? '') === 'writer') {
     exit(0);
 }
 
-backendContract('PowerDNS', new PowerDns($pdns));
+if (getenv('PDNS_URL')) {
+    backendContract('PowerDNS', new PowerDns($pdns));
 
-test('PowerDNS: a wrong key', function () use ($pdns) {
-    fails('refused', BackendUnavailable::class, static fn () => (new PowerDns(['api_key' => 'wrong'] + $pdns))->check());
-});
+    test('PowerDNS: a wrong key', function () use ($pdns) {
+        fails('refused', BackendUnavailable::class, static fn () => (new PowerDns(['api_key' => 'wrong'] + $pdns))->check());
+    });
+}
+if (getenv('AWS_EMULATOR')) {
+    backendContract('Route 53 (emulator)', new Route53(['access_key_id' => 'test', 'secret_access_key' => 'test', 'endpoint' => getenv('AWS_EMULATOR')]));
+}
+if (getenv('AWS_KEY_ID')) {
+    backendContract('Route 53', new Route53(['access_key_id' => getenv('AWS_KEY_ID'), 'secret_access_key' => getenv('AWS_SECRET')]));
+}
+if (getenv('CF_TOKEN')) {
+    backendContract('Cloudflare', new Cloudflare(['api_token' => getenv('CF_TOKEN'), 'account_id' => getenv('CF_ACCOUNT')]), getenv('CF_ZONE') ?: exit("CF_ZONE is missing\n"));
+}
 
 if (getenv('MYSQL_PORT')) {
     test('MySQL: parallel writers lose nothing', function () use ($mysql, $pdns) {

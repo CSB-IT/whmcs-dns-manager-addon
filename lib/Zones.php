@@ -2,10 +2,12 @@
 
 namespace DnsManager;
 
+use DnsManager\Backend\Capabilities;
 use DnsManager\Backend\RemoteZone;
 use DnsManager\Exception\BackendUnavailable;
 use DnsManager\Exception\ValidationException;
 use DnsManager\Exception\ZoneExists;
+use DnsManager\Exception\ZoneIncomplete;
 
 /** The zones of all backends. */
 final class Zones
@@ -54,7 +56,7 @@ final class Zones
 
     /**
      * Creates a zone with SOA and NS records and the given ones. NS records for the zone itself
-     * among them take the place of the default nameservers.
+     * among them take the place of the default nameservers, or are left out if the provider picks those.
      *
      * @param Record[] $records
      * @throws ZoneExists
@@ -64,14 +66,12 @@ final class Zones
         $name = Name::zone($name);
         $backendId ??= $this->backends->defaultId();
         RecordRules::check($name, $records);
+        $this->checkTypes($backendId, $name, $records);
 
         return $this->lock->zone($name, function () use ($name, $records, $owner, $source, $backendId): Zone {
             // also when another backend has it: a name has one zone
-            if ($this->find($name) !== null) {
-                throw new ZoneExists("The zone $name exists already");
-            }
             $all = [...$this->basicRecords($name, $backendId, $records), ...$records];
-            $remote = $this->put($name, $backendId, RecordSet::group($all), $owner ?? Owner::none());
+            $remote = $this->make($name, $backendId, RecordSet::group($all), $owner ?? Owner::none());
             $this->audit->log($name, 'zone created', $source, ['records' => self::lines($records)]);
 
             return new Zone($remote, $backendId);
@@ -123,7 +123,7 @@ final class Zones
 
     /**
      * Creates a deleted zone again with the records it had, for its last owner or a new one. DNSSEC
-     * has to be enabled again, with new keys.
+     * has to be enabled again, with new keys. A provider that picks the nameservers may pick others.
      */
     public function restore(int $snapshotId, string $source = 'api', ?Owner $owner = null): Zone
     {
@@ -131,11 +131,10 @@ final class Zones
         $owner ??= $snapshot->owner;
 
         return $this->lock->zone($snapshot->zone, function () use ($snapshot, $source, $owner): Zone {
-            if ($this->find($snapshot->zone) !== null) {
-                throw new ZoneExists("The zone {$snapshot->zone} exists already");
-            }
-            $remote = $this->put($snapshot->zone, $snapshot->backendId, $snapshot->sets, $owner);
-            $this->audit->log($snapshot->zone, 'zone restored', $source, ['snapshot' => $snapshot->id]);
+            $remote = $this->make($snapshot->zone, $snapshot->backendId, $snapshot->sets, $owner);
+            $can = $this->backends->get($snapshot->backendId)->capabilities();
+            $lost = array_filter(array_merge(...array_column($snapshot->sets, 'records')), static fn (Record $record): bool => !$can->holds($record, $snapshot->zone));
+            $this->audit->log($snapshot->zone, 'zone restored', $source, ['snapshot' => $snapshot->id] + ($lost ? ['left out' => self::lines($lost)] : []));
 
             return new Zone($remote, $snapshot->backendId);
         });
@@ -191,13 +190,54 @@ final class Zones
     }
 
     /**
+     * Creates the zone, or fills the one that an earlier try with the same owner could only create:
+     * where the provider makes the nameservers, the records take a second request.
+     *
+     * @param RecordSet[] $sets
+     */
+    private function make(string $name, int $backendId, array $sets, Owner $owner): RemoteZone
+    {
+        $there = $this->find($name);
+        if ($there === null) {
+            return $this->put($name, $backendId, $sets, $owner);
+        }
+        $backend = $this->backends->get($there->backendId);
+        $can = $backend->capabilities();
+        $unfinished = $can->assignsNameservers && $there->backendId === $backendId
+            && $this->ownership->backendId($name) === $backendId && (string) $this->ownership->of($name) === (string) $owner
+            && !array_filter($backend->recordSets($there->remote), static fn (RecordSet $set): bool => !$can->fixed($set->name, $set->type, $name));
+        if (!$unfinished) {
+            throw new ZoneExists("The zone $name exists already");
+        }
+        $backend->apply($there->remote, self::holdable($can, $name, $sets));
+
+        return $there->remote;
+    }
+
+    /**
+     * Without the records that the backend cannot have.
+     *
+     * @param RecordSet[] $sets
+     * @return list<RecordSet>
+     */
+    private static function holdable(Capabilities $can, string $zone, array $sets): array
+    {
+        return array_values(array_filter(array_map(
+            static fn (RecordSet $set): RecordSet => new RecordSet($set->name, $set->type, $set->ttl, array_filter($set->records, static fn (Record $record): bool => $can->holds($record, $zone))),
+            $sets
+        ), static fn (RecordSet $set): bool => $set->records !== []));
+    }
+
+    /**
      * The owner is noted first: if the answer of the backend is lost, the zone is not left without one.
+     * Records that the backend cannot have are left out.
      *
      * @param RecordSet[] $sets
      */
     private function put(string $name, int $backendId, array $sets, Owner $owner): RemoteZone
     {
         $backend = $this->backends->get($backendId);
+        $sets = self::holdable($backend->capabilities(), $name, $sets);
         $this->ownership->assign($name, $backendId, $owner);
         try {
             return $backend->createZone($name, $sets);
@@ -205,9 +245,15 @@ final class Zones
             // it may have been created; if that cannot be asked either, the owner stays noted
             $remote = $backend->findZone($name);
             if ($remote !== null) {
+                // perhaps without its records, where that takes a second request
+                $backend->apply($remote, $sets);
+
                 return $remote;
             }
-            $this->ownership->forget($name);
+            // a zone that was just created may not be listed yet
+            if (!$e instanceof ZoneIncomplete) {
+                $this->ownership->forget($name);
+            }
             throw $e;
         } catch (\Throwable $e) {
             $this->ownership->forget($name);
@@ -236,6 +282,14 @@ final class Zones
             Record::stored($name, 'SOA', $this->settings->soa($name, $primary), $ttl),
             ...($own ? [] : array_map(static fn (string $ns): Record => Record::of($name, 'NS', $ns, $ttl), $nameservers)),
         ];
+    }
+
+    /** @param Record[] $records */
+    private function checkTypes(int $backendId, string $name, array $records): void
+    {
+        $can = $this->backends->get($backendId)->capabilities();
+        $sets = array_filter(RecordSet::group($records), static fn (RecordSet $set): bool => !$can->fixed($set->name, $set->type, $name));
+        RecordRules::supported($can, $name, $sets);
     }
 
     /**

@@ -189,7 +189,7 @@ test('records as people enter them', function () {
         $fields = RecordForm::fields($record, 'example.com');
         check('unchanged: ' . $fields['content'], $record->id(), RecordForm::read('example.com', $fields)->id());
     }
-    $rows = RecordForm::rows([Record::a('b.example.com', '192.0.2.1'), Record::txt('example.com', 'x'), Record::of('example.com', 'NS', 'ns.example.net'), Record::stored('example.com', 'SOA', 'a. b. 1 1 1 1 1', 60)], 'example.com');
+    $rows = RecordForm::rows([Record::a('b.example.com', '192.0.2.1'), Record::txt('example.com', 'x'), Record::of('example.com', 'NS', 'ns.example.net'), Record::stored('example.com', 'SOA', 'a. b. 1 1 1 1 1', 60)], 'example.com', (new MemoryBackend())->capabilities());
     check('order, no SOA', ['@ NS', '@ TXT', 'b A'], array_map(static fn (array $r): string => "{$r['name']} {$r['type']}", $rows));
 });
 
@@ -357,12 +357,15 @@ test('a zone goes to whoever else has the name', function () {
     check('and may edit it', 1, (int) Capsule::table('tbldomains')->where('id', $real)->value('dnsmanagement'));
 
     $service = service(6, 'árvíz.com', 20, 'Active');
-    service(6, 'árvíz.com', 21, 'Active');
+    $plain = service(6, 'árvíz.com', 21, 'Active');
     Capsule::table('tbldomains')->where('id', $real)->update(['status' => 'Expired']);
     Capsule::table('tbldomains')->where('id', $squatter)->update(['status' => 'Cancelled']);
     automation()->run();
     check('then a service with a template', "service #$service", owner('árvíz.com'));
     automation()->sync(Owner::service($service), gone: true);
+    check('then one without', "service #$plain", owner('árvíz.com'));
+    Capsule::table('tblhosting')->where('id', $service)->delete();
+    automation()->sync(Owner::service($plain), gone: true);
     check('then nobody', null, owner('árvíz.com'));
 });
 
@@ -478,6 +481,20 @@ test('the answer of the DNS server is lost', function () {
     check('a dead server is asked once', [1, 3], [$one->asked, Capsule::table(Schema::JOBS)->whereIn('zone', ['one.com', 'two.com', 'three.com'])->count()]);
     Capsule::table(Schema::JOBS)->whereIn('zone', ['one.com', 'two.com', 'three.com'])->delete();
     check('found later', ["domain #$id", 0], [owner('example.org'), Capsule::table(Schema::JOBS)->count()]);
+});
+
+test('a zone goes to another service of the client', function () {
+    [$one] = fresh();
+    $old = service(1, 'example.com', 7, 'Terminated');
+    $new = service(1, 'example.com', 8, 'Active');
+    service(2, 'other.com', 8, 'Active');
+    Dns::zones()->create('example.com', [], Owner::service($old));
+    Dns::zones()->create('other.com', [], Owner::service(service(1, 'other.com', 7, 'Terminated')));
+    Dns::zones()->create('expired.com', [], Owner::domain(domain(1, 'expired.com', 'Expired')));
+    service(1, 'expired.com', 8, 'Active');
+    automation()->run();
+    check('also if its product has no template', "service #$new", owner('example.com'));
+    check('but not to that of another client, and not from an expired domain', [null, null], [owner('other.com'), owner('expired.com')]);
 });
 
 test('restored zones stay', function () {

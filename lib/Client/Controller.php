@@ -226,11 +226,17 @@ final class Controller
         return $name !== null && $this->access->mayEdit($name) ? $this->dns->zones->find($name) : null;
     }
 
-    private function list(int $wanted = 0): array
+    /** @param string|null $gone a zone that its server does not have (any more); the client's own is offered again */
+    private function list(int $wanted = 0, ?string $gone = null): array
     {
         $names = static fn (string $name): array => ['name' => $name, 'label' => Name::unicode($name), 'url' => self::url(['zone' => $name])];
+        $domains = $this->access->domainsWithoutZone();
+        if ($gone !== null && $this->access->mayEdit($gone) && $this->dns->ownership->of($gone)->type === Owner::DOMAIN) {
+            $wanted = $this->dns->ownership->of($gone)->id;
+            $domains = $this->access->zoneName($wanted) === $gone ? [$wanted => $gone] + $domains : $domains;
+        }
         $free = [];
-        foreach ($this->access->domainsWithoutZone() as $id => $name) {
+        foreach ($domains as $id => $name) {
             $free[] = ['id' => $id, 'label' => Name::unicode($name), 'wanted' => $id === $wanted];
         }
         usort($free, static fn (array $a, array $b): int => $b['wanted'] <=> $a['wanted']);
@@ -254,14 +260,17 @@ final class Controller
         if ($zone === null) {
             $this->error = $this->error ?: $this->lang->get('error_no_zone');
 
-            return $this->list();
+            return $this->list(gone: Name::tryZone($name));
         }
         if ($asked && !Input::isPost() && Input::get('export') === '1') {
             ZoneImport::download($zone);
         }
+        $capabilities = $this->dns->backends->get($zone->backendId)->capabilities();
+        $records = Dns::records($zone)->all();
+        $nameservers = array_filter($records, static fn (Record $record): bool => $capabilities->fixed($record->name, $record->type, $zone->name) && $record->type === 'NS');
         $rows = array_map(
             fn (array $row): array => ['editable' => $row['editable'] && !$this->locked($row['type'])] + $row,
-            RecordForm::rows(Dns::records($zone)->all(), $zone->name)
+            RecordForm::rows($records, $zone->name, $capabilities)
         );
         $editing = match (true) {
             !$asked => '',
@@ -280,7 +289,6 @@ final class Controller
             }
         }
         $form ??= RecordForm::blank($this->dns->settings->int('default_ttl'));
-        $capabilities = $this->dns->backends->get($zone->backendId)->capabilities();
         $dnssec = $capabilities->dnssec ? Dns::dnssec($zone) : null;
 
         return $this->page('zone', [
@@ -293,7 +301,8 @@ final class Controller
             'editing' => $editing,
             'types' => array_values(array_unique([...array_filter(array_intersect(RecordForm::TYPES, $capabilities->types), fn (string $type): bool => !$this->locked($type)), ...($editing !== '' ? [$form['type']] : [])])),
             'help' => $this->typeHelp(),
-            'ttls' => $this->ttls((int) $form['ttl']),
+            'zoneNameservers' => array_map(static fn (Record $record): string => $record->content, array_values($nameservers)),
+            'ttls' => $this->ttls((int) $form['ttl'], $capabilities->maxTtl),
             'exportUrl' => self::url(['zone' => $zone->name, 'export' => '1']),
             'import' => $asked && Input::isPost() && Input::post('action') === 'import' ? ['text' => Input::post(ZoneImport::TEXT), 'mode' => Input::post('mode')] : null,
             'fileField' => ZoneImport::FILE,
@@ -316,9 +325,9 @@ final class Controller
     }
 
     /** @return array<int, string> */
-    private function ttls(int $current): array
+    private function ttls(int $current, int $max): array
     {
-        $ttls = [...RecordForm::TTLS, ...($current > 0 ? [$current] : [])];
+        $ttls = [...array_filter(RecordForm::TTLS, static fn (int $ttl): bool => $ttl <= $max), ...($current > 0 ? [$current] : [])];
         sort($ttls);
 
         return array_combine($ttls, array_map($this->ttl(...), $ttls));
@@ -346,6 +355,7 @@ final class Controller
         logActivity('DNS Manager: client area error: ' . $e->getMessage() . ' (' . basename($e->getFile()) . ':' . $e->getLine() . ')');
 
         return $this->lang->get(match (true) {
+            $e instanceof DnsException && $e->partly => 'error_partly',
             $e instanceof BackendUnavailable => 'error_unavailable',
             $e instanceof NameTaken => 'error_name_taken',
             $e instanceof DnsException => 'error_rejected',

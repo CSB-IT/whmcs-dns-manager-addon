@@ -141,7 +141,7 @@ test('record contents', function () {
         ['TXT', 'v=spf1 -all', 'v=spf1 -all'],
         ['TXT', '"say \\"hi\\" \\195\\161"', 'say "hi" á'],
         ['TXT', 'a "b" c', 'a "b" c'],
-        ['HTTPS', '1 . alpn="h2,h3"', '1 . alpn="h2,h3"'],
+        ['HTTPS', '1 . alpn="h2,h3"', '1 . alpn=h2,h3'],
         ['CNAME', 'bücher.example', 'xn--bcher-kva.example'],
     ];
     foreach ($good as [$type, $in, $out]) {
@@ -367,6 +367,7 @@ test('a log that cannot be written does not undo the change', function () {
 });
 
 require __DIR__ . '/automation.php';
+require __DIR__ . '/providers.php';
 require __DIR__ . '/pages.php';
 
 finish();

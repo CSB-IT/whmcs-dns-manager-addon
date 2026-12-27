@@ -22,6 +22,14 @@ final class MemoryBackend implements Backend
     public int $writes = 0;
     public int $asked = 0;
 
+    /** Something else than what PowerDNS can do */
+    public ?Capabilities $can = null;
+
+    public static function label(): string
+    {
+        return 'Memory';
+    }
+
     public static function fields(): array
     {
         return [];
@@ -29,7 +37,7 @@ final class MemoryBackend implements Backend
 
     public function capabilities(): Capabilities
     {
-        return new Capabilities(Rdata::TYPES, dnssec: false, assignsNameservers: false, immediate: true);
+        return $this->can ?? new Capabilities(Rdata::TYPES, dnssec: false, assignsNameservers: false, immediate: true);
     }
 
     public function findZone(string $name): ?RemoteZone

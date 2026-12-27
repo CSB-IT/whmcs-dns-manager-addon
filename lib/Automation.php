@@ -139,7 +139,11 @@ final class Automation
         }
         $rows = $query->get();
         $status = $gone ? [] : $this->lifecycle->items($rows->all());
+        $down = [];
         foreach ($rows as $row) {
+            if (isset($down[$row->backend_id])) {
+                continue;
+            }
             $owner = Owner::fromRow($row);
             try {
                 $item = $status[$owner->type][$owner->id] ?? null;
@@ -147,9 +151,9 @@ final class Automation
                     $this->follow($row->zone, $owner, $gone);
                 }
             } catch (BackendUnavailable $e) {
-                // the rest would fail as well; the next cron run tries again
-                logActivity('DNS Manager: the zones could not be checked: ' . $e->getMessage());
-                return;
+                // the other zones there would fail as well; the next cron run tries again
+                $down[$row->backend_id] = true;
+                logActivity("DNS Manager: the zones on the DNS server #{$row->backend_id} could not be checked: " . $e->getMessage());
             } catch (\Throwable $e) {
                 logActivity("DNS Manager: the zone {$row->zone} could not be handled: " . $e->getMessage());
             }
@@ -186,6 +190,7 @@ final class Automation
         $found = $this->dns->zones->find($zone);
         if ($found === null) {
             $this->dns->ownership->forget($zone);
+            logActivity("DNS Manager: the zone $zone was to be deleted ($owner: $why), but its DNS server does not have it");
             return;
         }
         $over = $gone || $this->lifecycle->ending($owner) !== null;
@@ -236,7 +241,10 @@ final class Automation
                 return;
             }
         }
-        $this->allow($owner);
+        // only with the order itself: who switches it off after that means it
+        if ($tries === 0) {
+            $this->allow($owner);
+        }
     }
 
     /** @return bool whether it will be tried again */
@@ -244,7 +252,7 @@ final class Automation
     {
         $delay = self::RETRY_DELAYS[$tries] ?? null;
         if ($delay === null) {
-            logActivity("DNS Manager: the zone $zone could not be created, giving up. Create it by hand: $error");
+            logActivity("DNS Manager: the zone $zone could not be created with its records, giving up. Do it by hand: $error");
             return false;
         }
         if (Capsule::table(Schema::JOBS)->where('zone', $zone)->exists()) {
