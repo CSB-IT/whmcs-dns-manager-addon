@@ -13,6 +13,7 @@ What it does:
 ## Requirements
 
 - WHMCS 9 (developed on 9.1), PHP 8.3 or 8.4 with curl, intl and simplexml
+- A client theme based on Twenty-One, Nexus or Six (tested with all three)
 - MySQL or MariaDB
 - One or more of: PowerDNS Authoritative Server 4.3 or later with its HTTP API switched on (tested with 5.0), an Amazon Route 53 account, a Cloudflare account
 
