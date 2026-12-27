@@ -1,5 +1,23 @@
 {* DNS Manager client area page. Variables: see lib/Client/Controller.php. Every value is plain text. *}
+{* The classes are those of Bootstrap 4 (Twenty-One, Nexus); "panel", "row" and "input-group-addon" are for Bootstrap 3 (Six). *}
 
+{literal}
+<style>
+.dnsmanager summary { display: list-item; cursor: pointer; }
+.dnsmanager .form-text, .dnsmanager .d-block { display: block; }
+.dnsmanager .text-break { white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
+.dnsmanager .text-monospace { font-family: monospace; }
+/* keeps the texts for screen readers inside, which would widen the page */
+.dnsmanager .table-responsive { position: relative; }
+.dnsmanager .table td.text-break { min-width: 7em; }
+/* Bootstrap 3 lays the group out as a table, where the domain name would shrink to one letter a line */
+.dnsmanager .input-group { display: flex; }
+.dnsmanager .input-group .form-control { flex: 1 1 0; width: 1%; min-width: 6em; }
+.dnsmanager .input-group-addon { display: flex; align-items: center; width: auto; }
+</style>
+{/literal}
+
+<div class="dnsmanager">
 {if $error}
     <div class="alert alert-danger" role="alert">{$error|escape:'html'}</div>
 {/if}
@@ -12,8 +30,8 @@
 
 {elseif $mode == 'list'}
 
-    <div class="card">
-        <div class="card-body">
+    <div class="card panel panel-default">
+        <div class="card-body panel-body">
             <h2 class="card-title h4">{$L.zones_title|escape:'html'}</h2>
             {if $zones}
                 {if $filter}
@@ -41,8 +59,8 @@
     </div>
 
     {if $free}
-        <div class="card">
-            <div class="card-body">
+        <div class="card panel panel-default">
+            <div class="card-body panel-body">
                 <h2 class="card-title h4">{$L.free_title|escape:'html'}</h2>
                 <p>{$L.free_help|escape:'html'}</p>
                 {if $nameservers}
@@ -83,8 +101,8 @@
         </div>
     {/if}
 
-    <div class="card" id="dnsmanagerForm">
-        <div class="card-body">
+    <div class="card panel panel-default" id="dnsmanagerForm">
+        <div class="card-body panel-body">
             <h2 class="card-title h4">{if $editing}{$L.edit_title|escape:'html'}{else}{$L.add_title|escape:'html'}{/if}: {$zone.label|escape:'html'}</h2>
             <form method="post" action="{$url|escape:'html'}">
                 <input type="hidden" name="{$csrfField|escape:'html'}" value="{$csrf|escape:'html'}">
@@ -92,7 +110,7 @@
                 <input type="hidden" name="zone" value="{$zone.name|escape:'html'}">
                 <input type="hidden" name="action" value="{if $editing}edit{else}add{/if}">
                 {if $editing}<input type="hidden" name="id" value="{$editing|escape:'html'}">{/if}
-                <div class="form-row">
+                <div class="row form-row">
                     <div class="form-group col-md-2">
                         <label for="dnsmanagerType">{$L.type|escape:'html'}</label>
                         <select name="type" id="dnsmanagerType" class="form-control custom-select">
@@ -105,7 +123,7 @@
                         <label for="dnsmanagerName">{$L.name|escape:'html'}</label>
                         <div class="input-group">
                             <input type="text" name="name" id="dnsmanagerName" class="form-control" value="{$form.name|escape:'html'}" placeholder="@" autocapitalize="none" spellcheck="false" autocomplete="off" aria-describedby="dnsmanagerNameHelp">
-                            <div class="input-group-append"><span class="input-group-text text-break">.{$zone.label|escape:'html'}</span></div>
+                            <div class="input-group-append input-group-addon"><span class="input-group-text text-break">.{$zone.label|escape:'html'}</span></div>
                         </div>
                         <small id="dnsmanagerNameHelp" class="form-text text-muted">{$L.name_help|escape:'html'}</small>
                     </div>
@@ -135,8 +153,8 @@
         </div>
     </div>
 
-    <div class="card">
-        <div class="card-body">
+    <div class="card panel panel-default">
+        <div class="card-body panel-body">
             <h2 class="card-title h4">{$L.records_title|escape:'html'}</h2>
             <form method="post" action="{$url|escape:'html'}" id="dnsmanagerRecords" data-confirm="{$L.confirm_remove|escape:'html'}" data-none="{$L.select_first|escape:'html'}">
                 <input type="hidden" name="{$csrfField|escape:'html'}" value="{$csrf|escape:'html'}">
@@ -176,8 +194,8 @@
         </div>
     </div>
 
-    <div class="card">
-        <div class="card-body">
+    <div class="card panel panel-default">
+        <div class="card-body panel-body">
             <h2 class="card-title h4">{$L.zonefile_title|escape:'html'}</h2>
             <p>{$L.zonefile_help|escape:'html'}</p>
             <p><a href="{$exportUrl|escape:'html'}" class="btn btn-default">{$L.export|escape:'html'}</a></p>
@@ -212,8 +230,8 @@
     </div>
 
     {if $dnssec && ($dnssec.enabled || $dnssecSwitch)}
-        <div class="card">
-            <div class="card-body">
+        <div class="card panel panel-default">
+            <div class="card-body panel-body">
                 <h2 class="card-title h4">DNSSEC</h2>
                 {if $dnssec.enabled}
                     <p>{$L.dnssec_on|escape:'html'}</p>
@@ -238,6 +256,7 @@
         </div>
     {/if}
 {/if}
+</div>
 
 <script>
 {* The page works without this: it only hides what does not apply and asks before deleting. *}

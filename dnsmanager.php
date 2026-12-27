@@ -22,7 +22,7 @@ function dnsmanager_config()
         'description' => 'DNS zones for clients, on interchangeable backends (PowerDNS, Amazon Route 53, Cloudflare), with an internal API for other modules.',
         'author' => 'CSB IT',
         'language' => 'english',
-        'version' => '0.1.0',
+        'version' => '1.0.0',
         'fields' => Settings::fields(),
     ];
 }

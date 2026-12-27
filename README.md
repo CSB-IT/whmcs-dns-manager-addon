@@ -18,7 +18,7 @@ What it does:
 
 ## Installation
 
-1. Copy the module to `modules/addons/dnsmanager`.
+1. Download [whmcs-dns-manager-addon.zip](https://github.com/CSB-IT/whmcs-dns-manager-addon/releases/latest/download/whmcs-dns-manager-addon.zip) (the latest release) and unpack it into `modules/addons/` of WHMCS, so that the module is in `modules/addons/dnsmanager`.
 2. Activate it under *System Settings > Addon Modules*, give your admin role access and check the settings.
 3. Under *Addons > DNS Manager > DNS servers*, add the server: PowerDNS with its API key and your nameservers, Route 53 or Cloudflare with an account that may manage zones (see below). The settings are tested before they are saved. There can be several; new zones are created on the one that is marked for it.
 4. Under *Templates*, set the records of new zones, and add a template for each product that should get a zone.
