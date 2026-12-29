@@ -5,9 +5,9 @@ A WHMCS addon that manages the DNS zones of clients on interchangeable DNS backe
 What it does:
 
 - **Zones for orders.** Ordering a domain, or a product with a DNS template, creates the zone at checkout, so the client can prepare the records before a transfer.
-- **Clean-up.** The zone of a cancelled, expired or transferred domain (the statuses are a setting) is taken off the DNS server at once. A copy of its records is kept for 14 days and can be restored.
+- **Clean-up.** The zone of a cancelled, expired or transferred domain (each status is a switch in the settings) is taken off the DNS server at once. A copy of its records is kept for 14 days, and can be restored or downloaded as a zone file.
 - **Client area page** (`index.php?m=dnsmanager`) with the client's zones, a record editor, and export and import of the zone as a file, in English, German, Hungarian, Polish, Slovenian and Spanish.
-- **Admin page** with every zone, its owner, records, DNSSEC, zone file export and import, the templates, deleted zones and a log of the changes.
+- **Admin page** with every zone: its records in one table where many can be changed, added and deleted with one save, DNSSEC, zone file export and import, and its owner. Also the templates, deleted zones and a log of the changes.
 - **Import from SoluteDNS**: which zone belongs to which domain, service or client.
 
 ## Requirements
@@ -26,9 +26,15 @@ What it does:
 
 Until a DNS server is set up, the hooks do nothing.
 
+### From version 1.0 to 1.1
+
+The setting *Delete zones of* has become a switch for each status: Cancelled, Expired, Transferred Away, Fraud and Terminated. What was set is taken over. **Other statuses that were entered there no longer delete zones.** If the settings page was open during the update, load it again before you save it.
+
 ## Zones and WHMCS
 
 A zone belongs to a domain, a service, a client, or nobody. A client can edit the zones of their own domains (with *DNS Management* switched on in WHMCS) and services, and zones assigned to them directly. A user of the account needs the *Manage Domain Settings* permission.
+
+The client area has a link to the zones in the *Domains* menu, and one to the zone in the *Manage* menu of each domain that has one (setting *Link in the menu of domains*).
 
 - **An order gives no right to the name of another client.** There is no new zone for a name that has one, that is below the zone of somebody else, that another client has as an Active domain (or a name above it), or that is a domain extension. The activity log says why.
 - **An Active domain wins over an order.** If the zone belongs to a Pending domain or service, and another client has the name (or one above it) as an Active domain, the zone is deleted, and a domain of exactly that name gets a new one with the records of the template. This happens with the next cron run.
@@ -149,7 +155,7 @@ if (class_exists(Dns::class) && Dns::available()) {
 | `Dns::records($zone)->all()` | every record |
 | `Dns::records($zone)->ensure($records, $source)` | adds what is missing; safe to repeat. Existing records are never changed: a CNAME at the name, or another MX, SPF, DKIM or DMARC record, is returned as a conflict, also within one call: a second MX has to be added with `add()` |
 | `Dns::records($zone)->put($record, $source)` | makes the record the only one of its name and type |
-| `Dns::records($zone)->add()`, `edit()`, `remove()`, `merge()`, `replace()` | for editors: all of the change or an exception |
+| `Dns::records($zone)->add()`, `edit()`, `remove()`, `change()`, `merge()`, `replace()` | for editors: all of the change or an exception |
 | `Dns::ownership()->clientOf($zoneName)` | the client who has the zone now |
 | `Dns::ownership()->hasActiveDomain($clientId, $zoneName)` | whether the client has the name as an Active domain |
 | `Dns::dnssec($zone)`, `enableDnssec()`, `disableDnssec()` | signing, with the DS records for the registry |

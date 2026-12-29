@@ -71,22 +71,4 @@ final class ZoneImport
 
         return preg_replace('/^\xEF\xBB\xBF/', '', $text);
     }
-
-    /** Sends the zone file to the browser and ends the request; returns only if output has begun already. */
-    public static function download(Zone $zone): void
-    {
-        $text = Dns::zones()->export($zone);
-        if (headers_sent()) {
-            return;
-        }
-        while (ob_get_level() > 0) {
-            ob_end_clean();
-        }
-        header('Content-Type: text/plain; charset=utf-8');
-        header('Content-Disposition: attachment; filename="' . $zone->name . '.zone"');
-        header('Cache-Control: no-store');
-        header('X-Content-Type-Options: nosniff');
-        echo $text;
-        exit;
-    }
 }

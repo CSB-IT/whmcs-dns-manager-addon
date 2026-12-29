@@ -39,7 +39,7 @@ final class PowerDns implements DnssecBackend
             'url' => ['label' => 'API address', 'help' => 'e.g. http://127.0.0.1:8081', 'default' => 'http://127.0.0.1:8081', 'secret' => false],
             'api_key' => ['label' => 'API key', 'help' => 'api-key of pdns.conf', 'default' => '', 'secret' => true],
             'server_id' => ['label' => 'Server ID', 'help' => 'localhost, unless you use a proxy that has more servers', 'default' => 'localhost', 'secret' => false],
-            'kind' => ['label' => 'Zone kind', 'help' => 'Native (database replication) or Master (AXFR to the secondaries), for new zones', 'default' => 'Native', 'secret' => false],
+            'kind' => ['label' => 'Zone kind', 'help' => 'Native (database replication) or Master (AXFR to the secondaries), for new zones', 'default' => 'Native', 'secret' => false, 'options' => ['Native', 'Master']],
         ];
     }
 

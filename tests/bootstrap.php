@@ -59,6 +59,17 @@ namespace {
         }
     }
 
+    final class Menu
+    {
+        /** @var array<string, ?object> */
+        public static array $context = [];
+
+        public static function context(string $name): ?object
+        {
+            return self::$context[$name] ?? null;
+        }
+    }
+
     $checks = $failures = 0;
 
     function check(string $what, mixed $expected, mixed $actual): void
@@ -189,6 +200,12 @@ namespace WHMCS\View\Menu {
     final class Item
     {
         public array $children = [];
+        public bool $disabled = false;
+
+        public function isDisabled(): bool
+        {
+            return $this->disabled;
+        }
 
         public function getChild(string $name): ?self
         {

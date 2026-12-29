@@ -22,7 +22,7 @@ interface Backend
     /**
      * The settings the backend is created with, for the admin page.
      *
-     * @return array<string, array{label: string, help: string, default: string, secret: bool, optional?: bool}>
+     * @return array<string, array{label: string, help: string, default: string, secret: bool, optional?: bool, options?: list<string>}>
      */
     public static function fields(): array;
 

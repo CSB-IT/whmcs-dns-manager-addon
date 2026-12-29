@@ -53,6 +53,11 @@ final class Lang
         return strtr($this->texts[$key] ?? $key, $replace);
     }
 
+    public function ttl(int $seconds): string
+    {
+        return $this->has("ttl_$seconds") ? $this->get("ttl_$seconds") : $this->get('ttl_seconds', ['n' => (string) $seconds]);
+    }
+
     /** @return array<string, string> */
     private static function load(string $language): array
     {

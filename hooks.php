@@ -76,7 +76,25 @@ add_hook('ClientAreaPrimaryNavbar', 50, $safely(static function (MenuItem $navba
     $current = new CurrentUser();
     $client = $current->client();
     if ($domains && $client && Access::canManage($current, (int) $client->id)) {
-        $domains->addChild('dnsmanager', ['label' => Lang::current()->get('nav_label'), 'uri' => Controller::url(), 'order' => 90]);
+        $domains->addChild('dnsmanager', ['label' => Lang::current()->get('nav_label'), 'uri' => Controller::url(), 'order' => 15]); // below "My Domains", above the divider
+    }
+}));
+
+// "DNS management" in the Manage menu of a domain that has a zone. WHMCS shows an entry of its own
+// if the registrar module has DNS functions; replace_dns_page decides where that one leads. It is
+// disabled for a domain that is not active, e.g. during a transfer.
+add_hook('ClientAreaPrimarySidebar', 50, $safely(static function (MenuItem $sidebar): void {
+    $menu = $sidebar->getChild('Domain Details Management');
+    $domain = $menu ? \Menu::context('domain') : null;
+    $theirs = $menu?->getChild('Manage DNS Host Records');
+    if (!$domain || ($theirs && !$theirs->isDisabled()) || !Dns::instance()->settings->bool('domain_menu')) {
+        return;
+    }
+    $current = new CurrentUser();
+    $client = $current->client();
+    $zone = Name::tryZone((string) $domain->domain);
+    if ($client && $zone !== null && Access::canManage($current, (int) $client->id) && (new Access(Dns::instance(), (int) $client->id))->mayEdit($zone)) {
+        $menu->addChild('dnsmanager', ['label' => Lang::current()->get('nav_label'), 'uri' => Controller::url(['zone' => $zone]), 'order' => 100]);
     }
 }));
 

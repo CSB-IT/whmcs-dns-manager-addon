@@ -9,6 +9,18 @@ final class Settings
 {
     public const MODULE = 'dnsmanager';
 
+    /** The statuses of domains and services that can end their zones, by setting. */
+    private const DELETE_STATUSES = [
+        'delete_cancelled' => 'Cancelled',
+        'delete_expired' => 'Expired',
+        'delete_transferred' => 'Transferred Away',
+        'delete_fraud' => 'Fraud',
+        'delete_terminated' => 'Terminated',
+    ];
+
+    /** Version 1.0 had them in one field, comma separated. */
+    private const OLD_DELETE_STATUSES = 'delete_statuses';
+
     /** @var array<string, string>|null */
     private ?array $values = null;
 
@@ -27,15 +39,10 @@ final class Settings
             'auto_create' => $switch('Create zones for orders', true, 'Create the zone when a domain, or a product with a DNS template, is ordered.'),
             'skip_with_product' => $switch('Leave other products alone', true, 'No zone for a domain that is ordered together with a product for the same domain, if none of those products has a DNS template (its DNS is hosted elsewhere, e.g. on cPanel).'),
             'enable_dnsmanagement' => $switch('Enable DNS management', true, 'Turn on "DNS Management" of the domain in WHMCS when its zone is created for an order.'),
-            'delete_statuses' => [
-                'FriendlyName' => 'Delete zones of',
-                'Type' => 'text',
-                'Size' => '60',
-                'Default' => 'Expired, Cancelled, Transferred Away, Terminated, Fraud',
-                'Description' => 'Domain and service statuses, comma separated. The zone is taken off the DNS server at once. Empty: never.',
-            ],
-            'delete_missing' => $switch('Delete zones of deleted items', true, 'Also when the domain or service itself is deleted from WHMCS.'),
+            ...array_map(static fn (string $status): array => $switch("Delete zone: $status", true, 'Take the zone off the DNS server when its domain or service gets this status.'), self::DELETE_STATUSES),
+            'delete_missing' => $switch('Delete zone: item deleted', true, 'Also when the domain or service itself is deleted from WHMCS.'),
             'replace_dns_page' => $switch('Replace the DNS page of domains', true, 'The "Manage DNS" links of the client area open this module instead of the DNS editor of the registrar module.'),
+            'domain_menu' => $switch('Link in the menu of domains', true, 'Add "DNS management" to the Manage menu of domains that have a zone here, if WHMCS does not show its own link there.'),
             'client_edit_ns' => $switch('Clients can edit NS records', false, 'Otherwise clients see them, but cannot add, change, delete or import them. Nobody can edit the SOA record.'),
             'client_dnssec' => $switch('Clients can switch DNSSEC', false, 'Clients always see the DNSSEC data of a signed zone. With this they can also sign a zone, and stop it.'),
             'hostmaster' => [
@@ -80,17 +87,51 @@ final class Settings
         return ($this->values[$key] ?? self::fields()[$key]['Default']) === 'on';
     }
 
-    /** @return list<string> an empty field is an empty list, not the default */
-    public function list(string $key): array
+    /** @return list<string> the statuses that end the zones of a domain or service */
+    public function deleteStatuses(): array
     {
-        $this->load();
+        return array_values(array_filter(self::DELETE_STATUSES, $this->bool(...), ARRAY_FILTER_USE_KEY));
+    }
 
-        return array_values(array_filter(array_map('trim', explode(',', $this->values[$key] ?? self::fields()[$key]['Default'])), 'strlen'));
+    /** Stores the settings of version 1.0 in their new form. WHMCS shows the default of a setting that is not stored. */
+    public static function upgrade(): void
+    {
+        $saved = self::saved();
+        if (!isset($saved[self::OLD_DELETE_STATUSES])) {
+            return;
+        }
+        foreach (array_diff_key(self::converted($saved), $saved) as $key => $value) {
+            Capsule::table('tbladdonmodules')->insert(['module' => self::MODULE, 'setting' => $key, 'value' => $value]);
+        }
+        Capsule::table('tbladdonmodules')->where('module', self::MODULE)->where('setting', self::OLD_DELETE_STATUSES)->delete();
     }
 
     private function load(): void
     {
-        $this->values ??= Capsule::table('tbladdonmodules')->where('module', self::MODULE)->pluck('value', 'setting')->all();
+        // the cron may run before WHMCS calls upgrade(), and must not delete zones that are to stay
+        $this->values ??= self::converted(self::saved());
+    }
+
+    /** @return array<string, string> */
+    private static function saved(): array
+    {
+        return Capsule::table('tbladdonmodules')->where('module', self::MODULE)->pluck('value', 'setting')->all();
+    }
+
+    /**
+     * @param array<string, string> $saved
+     * @return array<string, string> with what version 1.0 saved in the form of today
+     */
+    private static function converted(array $saved): array
+    {
+        if (isset($saved[self::OLD_DELETE_STATUSES])) {
+            $old = array_map(static fn (string $status): string => strtolower(trim($status)), explode(',', $saved[self::OLD_DELETE_STATUSES]));
+            foreach (self::DELETE_STATUSES as $key => $status) {
+                $saved[$key] ??= in_array(strtolower($status), $old, true) ? 'on' : '';
+            }
+        }
+
+        return $saved;
     }
 
     /** The SOA record of a new zone, in presentation form. */

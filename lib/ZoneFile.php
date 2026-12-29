@@ -51,4 +51,21 @@ final class ZoneFile
 
         return $records;
     }
+
+    /** Sends the zone file to the browser and ends the request; returns only if output has begun already. */
+    public static function download(string $zone, string $text): void
+    {
+        if (headers_sent()) {
+            return;
+        }
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        header('Content-Type: text/plain; charset=utf-8');
+        header('Content-Disposition: attachment; filename="' . $zone . '.zone"');
+        header('Cache-Control: no-store');
+        header('X-Content-Type-Options: nosniff');
+        echo $text;
+        exit;
+    }
 }

@@ -20,6 +20,7 @@ use DnsManager\RecordForm;
 use DnsManager\Session;
 use DnsManager\Templates;
 use DnsManager\Zone;
+use DnsManager\ZoneFile;
 use DnsManager\ZoneImport;
 use WHMCS\Authentication\CurrentUser;
 
@@ -171,7 +172,11 @@ final class Controller
                 $ids = Input::postList('ids');
                 $this->unlocked($zone, $ids);
                 $records->remove($ids, self::SOURCE);
-                $done = $ids ? 'done_removed' : 'done_nothing';
+                $done = match (count($ids)) {
+                    0 => 'done_nothing',
+                    1 => 'done_removed_one',
+                    default => 'done_removed',
+                };
                 break;
             case 'dnssec_on':
             case 'dnssec_off':
@@ -263,7 +268,7 @@ final class Controller
             return $this->list(gone: Name::tryZone($name));
         }
         if ($asked && !Input::isPost() && Input::get('export') === '1') {
-            ZoneImport::download($zone);
+            ZoneFile::download($zone->name, $this->dns->zones->export($zone));
         }
         $capabilities = $this->dns->backends->get($zone->backendId)->capabilities();
         $records = Dns::records($zone)->all();
@@ -272,37 +277,29 @@ final class Controller
             fn (array $row): array => ['editable' => $row['editable'] && !$this->locked($row['type'])] + $row,
             RecordForm::rows($records, $zone->name, $capabilities)
         );
-        $editing = match (true) {
-            !$asked => '',
-            Input::isPost() => Input::post('action') === 'edit' ? Input::post('id') : '',
-            default => Input::get('edit'),
-        };
-        $form = $this->form;
-        if ($editing !== '') {
-            $found = array_values(array_filter($rows, static fn (array $row): bool => $row['id'] === $editing && $row['editable']));
-            if ($found) {
-                $form ??= $found[0];
-            } else {
-                // changed or deleted since the list was shown; what was typed can still be added
-                $editing = '';
-                $this->error = $this->error ?: $this->lang->get('error_changed');
-            }
-        }
+        $edit = $asked ? $this->editedRow($rows) : null;
+        $form = $edit === null ? $this->form : null;
+        $adding = $form !== null;
         $form ??= RecordForm::blank($this->dns->settings->int('default_ttl'));
+        $types = array_filter(RecordForm::types($capabilities->types, []), fn (string $type): bool => !$this->locked($type));
         $dnssec = $capabilities->dnssec ? Dns::dnssec($zone) : null;
 
         return $this->page('zone', [
             'zone' => ['name' => $zone->name, 'label' => Name::unicode($zone->name)],
             'rows' => array_map(fn (array $row): array => $row + [
-                'ttlLabel' => $this->ttl((int) $row['ttl']),
-                'editUrl' => self::url(['zone' => $zone->name, 'edit' => $row['id']]) . '#dnsmanagerForm',
+                'ttlLabel' => $this->lang->ttl((int) $row['ttl']),
+                'editUrl' => self::url(['zone' => $zone->name, 'edit' => $row['id']]) . '#dnsmanagerRecords',
             ], $rows),
             'form' => $form,
-            'editing' => $editing,
-            'types' => array_values(array_unique([...array_filter(array_intersect(RecordForm::TYPES, $capabilities->types), fn (string $type): bool => !$this->locked($type)), ...($editing !== '' ? [$form['type']] : [])])),
+            'adding' => $adding,
+            'edit' => $edit,
+            'blank' => ['id' => ''] + RecordForm::blank($this->dns->settings->int('default_ttl')), // for the script, which fills it
+            'types' => array_values($types),
+            'editTypes' => RecordForm::types($types, [$edit['type'] ?? '']),
             'help' => $this->typeHelp(),
             'zoneNameservers' => array_map(static fn (Record $record): string => $record->content, array_values($nameservers)),
-            'ttls' => $this->ttls((int) $form['ttl'], $capabilities->maxTtl),
+            'ttls' => RecordForm::ttls([(int) $form['ttl']], $capabilities->maxTtl, $this->lang),
+            'editTtls' => RecordForm::ttls([(int) ($edit['ttl'] ?? 0)], $capabilities->maxTtl, $this->lang),
             'exportUrl' => self::url(['zone' => $zone->name, 'export' => '1']),
             'import' => $asked && Input::isPost() && Input::post('action') === 'import' ? ['text' => Input::post(ZoneImport::TEXT), 'mode' => Input::post('mode')] : null,
             'fileField' => ZoneImport::FILE,
@@ -311,6 +308,32 @@ final class Controller
             'dnssec' => $dnssec === null ? null : ['enabled' => $dnssec->enabled, 'ds' => $dnssec->ds, 'keys' => array_column($dnssec->keys, 'dnskey')],
             'dnssecSwitch' => $dnssec !== null && $this->dns->settings->bool('client_dnssec'),
         ]);
+    }
+
+    /**
+     * The row that is edited, with what was typed after an error.
+     *
+     * @param list<array> $rows
+     */
+    private function editedRow(array $rows): ?array
+    {
+        if (Input::isPost()) {
+            $id = Input::post('action') === 'edit' ? Input::post('id') : '';
+        } else {
+            $id = Input::get('edit');
+        }
+        if ($id === '') {
+            return null;
+        }
+        $row = array_column($rows, null, 'id')[$id] ?? null;
+        if ($row === null || !$row['editable']) {
+            // changed or deleted since the list was shown; what was typed can still be added
+            $this->error = $this->error ?: $this->lang->get('error_changed');
+
+            return null;
+        }
+
+        return ['id' => $id] + ($this->form ?? $row);
     }
 
     /** @return array<string, string> */
@@ -322,20 +345,6 @@ final class Controller
         }
 
         return $help;
-    }
-
-    /** @return array<int, string> */
-    private function ttls(int $current, int $max): array
-    {
-        $ttls = [...array_filter(RecordForm::TTLS, static fn (int $ttl): bool => $ttl <= $max), ...($current > 0 ? [$current] : [])];
-        sort($ttls);
-
-        return array_combine($ttls, array_map($this->ttl(...), $ttls));
-    }
-
-    private function ttl(int $seconds): string
-    {
-        return $this->lang->has("ttl_$seconds") ? $this->lang->get("ttl_$seconds") : $this->lang->get('ttl_seconds', ['n' => (string) $seconds]);
     }
 
     private function explain(\Throwable $e): string

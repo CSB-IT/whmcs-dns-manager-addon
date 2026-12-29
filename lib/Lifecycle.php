@@ -23,7 +23,7 @@ final class Lifecycle
 
     public function isOver(string $status): bool
     {
-        return in_array(strtolower($status), array_map('strtolower', $this->dns->settings->list('delete_statuses')), true);
+        return in_array(strtolower($status), array_map('strtolower', $this->dns->settings->deleteStatuses()), true);
     }
 
     /** @param object|null $item the domain or service, null when WHMCS has it no more */

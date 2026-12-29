@@ -100,14 +100,20 @@ final class Records
      */
     public function edit(string $id, Record $record, string $source): void
     {
-        $this->write('record edited', $source, function (RecordList $list) use ($id, $record): void {
-            $old = $list->byId($id);
-            RecordRules::inZone($this->zone->name, $record);
-            $list->remove($old);
-            RecordRules::alone($record, $list->named($record->name));
-            $list->add($record->withDisabled($old->disabled));
-            $this->keepNameservers($list);
-        });
+        $this->apply('record edited', [$id => $record], [], [], $source);
+    }
+
+    /**
+     * For an editor that saves many changes at once: all of them, or none if one is wrong.
+     *
+     * @param array<string, Record> $edited by the Record::id() of the record to change
+     * @param string[] $removed ids
+     * @param Record[] $added
+     * @throws RecordNotFound also when somebody has changed one of them in the meantime
+     */
+    public function change(array $edited, array $removed, array $added, string $source): void
+    {
+        $this->apply('records changed', $edited, $removed, $added, $source);
     }
 
     /**
@@ -116,12 +122,7 @@ final class Records
      */
     public function remove(array $ids, string $source): void
     {
-        $this->write('records removed', $source, function (RecordList $list) use ($ids): void {
-            foreach (array_unique($ids) as $id) {
-                $list->remove($list->byId($id));
-            }
-            $this->keepNameservers($list);
-        });
+        $this->apply('records removed', [], $ids, [], $source);
     }
 
     /**
@@ -166,6 +167,38 @@ final class Records
                 }
             }
             self::addAll($list, $records);
+        });
+    }
+
+    /**
+     * @param array<string, Record> $edited by id
+     * @param string[] $removed ids
+     * @param Record[] $added
+     */
+    private function apply(string $action, array $edited, array $removed, array $added, string $source): void
+    {
+        foreach ([...array_values($edited), ...$added] as $record) {
+            RecordRules::inZone($this->zone->name, $record);
+        }
+        $this->write($action, $source, function (RecordList $list) use ($edited, $removed, $added): void {
+            // first all the old ones go, so that records can swap their names or contents
+            foreach (array_unique($removed) as $id) {
+                $list->remove($list->byId($id));
+            }
+            $sameTtl = $newTtl = [];
+            foreach ($edited as $id => $record) {
+                $old = $list->byId((string) $id);
+                $list->remove($old);
+                $record = $record->withDisabled($old->disabled);
+                if ($record->ttl === $old->ttl) {
+                    $sameTtl[] = $record;
+                } else {
+                    $newTtl[] = $record;
+                }
+            }
+            // a set takes the TTL of its last record: one that was changed on purpose
+            self::addAll($list, [...$sameTtl, ...$added, ...$newTtl]);
+            $this->keepNameservers($list);
         });
     }
 

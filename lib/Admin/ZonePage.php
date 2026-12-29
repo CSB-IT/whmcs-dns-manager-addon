@@ -11,33 +11,23 @@ use DnsManager\Input;
 use DnsManager\Lifecycle;
 use DnsManager\Name;
 use DnsManager\Owner;
-use DnsManager\RecordForm;
 use DnsManager\Zone;
+use DnsManager\ZoneFile;
 use DnsManager\ZoneImport;
 use WHMCS\Database\Capsule;
 
-/** One zone: records, owner, DNSSEC, zone file, deletion. */
+/** One zone, on tabs: records, DNSSEC, zone file, owner and deletion. */
 final class ZonePage extends Page
 {
+    private const TABS = ['records' => 'Records', 'dnssec' => 'DNSSEC', 'file' => 'Import / export', 'owner' => 'Owner and deletion'];
+
     public function post(string $action): array
     {
         $zone = $this->zone();
-        $records = Dns::records($zone);
-        $here = ['zone', ['zone' => $zone->name]];
+        $here = self::tab($zone, $this->current($zone));
         switch ($action) {
-            case 'add':
-                $records->add([RecordForm::read($zone->name, RecordForm::posted())], self::SOURCE);
-
-                return ['The record was added.', $here];
-            case 'edit':
-                $records->edit(Input::post('id'), RecordForm::read($zone->name, RecordForm::posted()), self::SOURCE);
-
-                return ['The record was changed.', $here];
-            case 'remove':
-                $ids = Input::postList('ids');
-                $records->remove($ids, self::SOURCE);
-
-                return [count($ids) . ' record(s) deleted.', $here];
+            case 'save':
+                return [$this->editor($zone)->save(self::SOURCE), $here];
             case 'import':
                 $result = ZoneImport::run(
                     $zone,
@@ -48,7 +38,7 @@ final class ZonePage extends Page
                     self::SOURCE
                 );
 
-                return ["{$result['imported']} record(s) imported" . ($result['skipped'] ? ", {$result['skipped']} skipped (NS records of the zone, or what the DNS server does not support)." : '.'), $here];
+                return ["{$result['imported']} record(s) imported" . ($result['skipped'] ? ", {$result['skipped']} skipped (NS records of the zone, or what the DNS server does not support)." : '.'), self::tab($zone, 'records')];
             case 'assign':
                 $owner = $this->chosenOwner();
                 $this->dns->zones->adopt($zone, $owner, self::SOURCE);
@@ -75,9 +65,10 @@ final class ZonePage extends Page
     {
         $zone = $this->zone();
         if (!Input::isPost() && Input::get('export') === '1') {
-            ZoneImport::download($zone);
+            ZoneFile::download($zone->name, $this->dns->zones->export($zone));
         }
-        $url = ['zone', ['zone' => $zone->name]];
+        $tab = $this->current($zone);
+        $url = self::tab($zone, $tab);
         $owner = $this->dns->ownership->of($zone->name);
         $links = new Owners([$owner]);
         echo '<h2>' . Html::e(Name::unicode($zone->name)) . '</h2><p>Belongs to: ' . $links->item($owner) . ' ' . $links->client($owner) . '</p>';
@@ -90,23 +81,51 @@ final class ZonePage extends Page
             echo self::info('The DNS provider picked the nameservers of this zone. The domain has to use exactly these: ' . implode(', ', $this->dns->zones->nameservers($zone)));
         }
 
-        $rows = RecordForm::rows(Dns::records($zone)->all(), $zone->name, $this->backend($zone));
-        $this->editor($rows, $zone, $url);
-        $this->records($rows, $zone, $url);
-        $this->owner($zone, $url);
-        $this->dnssec($zone, $url);
+        echo '<ul class="nav nav-tabs" style="margin:15px 0">';
+        foreach ($this->tabs($zone) as $key => $title) {
+            echo '<li' . ($key === $tab ? ' class="active"' : '') . '>' . $this->link($title, ...self::tab($zone, $key)) . '</li>';
+        }
+        echo '</ul>';
+        match ($tab) {
+            'records' => $this->records($zone, $url),
+            'dnssec' => $this->dnssec($zone, $url),
+            'file' => $this->zoneFile($zone, $url),
+            'owner' => $this->owner($zone, $url),
+        };
+    }
 
-        $this->zoneFile($zone, $url);
+    /** @return array<string, string> titles by key */
+    private function tabs(Zone $zone): array
+    {
+        return $this->backend($zone)->dnssec ? self::TABS : array_diff_key(self::TABS, ['dnssec' => true]);
+    }
 
-        echo self::heading('Delete zone');
-        $days = $this->dns->settings->int('snapshot_days');
-        echo $this->form($url, ['action' => 'delete'], self::info('The zone is taken off the DNS server at once. ' . ($days ? "A copy of its records is kept for $days days." : 'No copy is kept.')) . self::submit('Delete zone', 'btn-danger'), "Delete the zone {$zone->name}?");
+    private function current(Zone $zone): string
+    {
+        $tab = Input::get('tab');
+
+        return isset($this->tabs($zone)[$tab]) ? $tab : 'records';
+    }
+
+    /** @return array{0: string, 1: array} for url() */
+    private static function tab(Zone $zone, string $tab): array
+    {
+        return ['zone', ['zone' => $zone->name, 'tab' => $tab]];
+    }
+
+    private function records(Zone $zone, array $url): void
+    {
+        echo $this->form($url, ['action' => 'save'], $this->editor($zone)->html(Input::isPost() && Input::post('action') === 'save'));
+    }
+
+    private function editor(Zone $zone): RecordEditor
+    {
+        return new RecordEditor($zone, $this->backend($zone), $this->dns->settings->int('default_ttl'));
     }
 
     private function zoneFile(Zone $zone, array $url): void
     {
         $again = Input::isPost() && Input::post('action') === 'import';
-        echo self::heading('Zone file');
         echo self::textarea('export', $this->dns->zones->export($zone), 8, 'readonly aria-label="Zone file"');
         echo '<p style="margin-top:10px"><a class="btn btn-default" href="' . Html::e($this->url('zone', ['zone' => $zone->name, 'export' => '1'])) . '">Download zone file</a></p>';
         echo self::heading('Import zone file');
@@ -135,37 +154,6 @@ final class ZonePage extends Page
         return $this->dns->zones->find($name) ?? throw new ZoneNotFound("The zone \"$name\" is not on the DNS server");
     }
 
-    private function editor(array $rows, Zone $zone, array $url): void
-    {
-        $posted = Input::isPost() && in_array(Input::post('action'), ['add', 'edit'], true);
-        $id = $posted ? Input::post('id') : Input::get('edit');
-        $edited = current(array_filter($rows, static fn (array $row): bool => $row['id'] === $id && $row['editable'])) ?: null;
-        $form = $posted ? RecordForm::posted() : ($edited ?? RecordForm::blank($this->dns->settings->int('default_ttl')));
-        $types = array_unique([...array_intersect(RecordForm::TYPES, $this->backend($zone)->types), $form['type']]);
-        echo self::heading($edited ? 'Edit record' : 'New record');
-        echo $this->form($url, $edited ? ['action' => 'edit', 'id' => $id] : ['action' => 'add'], self::fields([
-            'Name' => self::input('name', $form['name'], 'placeholder="@"'),
-            'Type' => self::select('type', array_combine($types, $types), $form['type']),
-            'Priority' => self::input('priority', $form['priority'], 'size="6"') . ' MX and SRV only',
-            'Content' => self::textarea('content', $form['content'], 2, 'required'),
-            'TTL' => self::input('ttl', $form['ttl'], 'size="8"') . ' seconds',
-        ]) . self::submit($edited ? 'Save' : 'Add record') . ($edited ? ' ' . $this->link('Cancel', ...$url) : ''));
-    }
-
-    private function records(array $rows, Zone $zone, array $url): void
-    {
-        echo self::heading('Records');
-        echo $this->form($url, ['action' => 'remove'], self::table(['', 'Name', 'Type', 'Priority', 'Content', 'TTL', ''], array_map(fn (array $row): array => [
-            $row['editable'] ? '<input type="checkbox" name="ids[]" value="' . Html::e($row['id']) . '" aria-label="Select">' : '',
-            Html::e($row['name']),
-            Html::e($row['type']),
-            Html::e($row['priority']),
-            Html::e($row['content']) . ($row['disabled'] ? ' <span class="label label-default">disabled</span>' : ''),
-            Html::e($row['ttl']),
-            $row['editable'] ? $this->link('Edit', 'zone', ['zone' => $zone->name, 'edit' => $row['id']]) : '',
-        ], $rows)) . '<br>' . self::submit('Delete selected', 'btn-danger btn-sm'), 'Delete the selected records?');
-    }
-
     private function owner(Zone $zone, array $url): void
     {
         $options = [];
@@ -178,9 +166,12 @@ final class ZonePage extends Page
         $options += ['client' => 'a client directly (give the ID):', 'none' => 'nobody'];
         $owner = $this->dns->ownership->of($zone->name);
         $now = in_array($owner->type, [Owner::DOMAIN, Owner::SERVICE], true) ? "{$owner->type}:{$owner->id}" : $owner->type;
-        echo self::heading('Owner');
         echo $this->form($url, ['action' => 'assign'], '<div class="form-inline">' . self::select('owner', $options, $now, 'aria-label="Owner"') . ' '
             . self::input('client', $owner->type === Owner::CLIENT ? (string) $owner->id : '', 'size="8" placeholder="Client ID"') . ' ' . self::submit('Assign', 'btn-default') . '</div>');
+
+        echo self::heading('Delete zone');
+        $days = $this->dns->settings->int('snapshot_days');
+        echo $this->form($url, ['action' => 'delete'], self::info('The zone is taken off the DNS server at once. ' . ($days ? "A copy of its records is kept for $days days." : 'No copy is kept.')) . self::submit('Delete zone', 'btn-danger'), "Delete the zone {$zone->name}?");
     }
 
     private function chosenOwner(): Owner
@@ -204,11 +195,7 @@ final class ZonePage extends Page
 
     private function dnssec(Zone $zone, array $url): void
     {
-        if (!$this->backend($zone)->dnssec) {
-            return;
-        }
         $status = Dns::dnssec($zone);
-        echo self::heading('DNSSEC');
         if (!$status->enabled) {
             echo $this->form($url, ['action' => 'dnssec_on'], self::info('The zone is not signed.') . self::submit('Sign the zone', 'btn-default'));
             return;

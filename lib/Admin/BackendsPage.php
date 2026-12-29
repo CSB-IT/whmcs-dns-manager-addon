@@ -25,19 +25,7 @@ final class BackendsPage extends Page
         $saved = $id === null ? null : $this->dns->backends->settings($id);
         $type = $saved['type'] ?? Input::post('type');
         $class = Backends::TYPES[$type] ?? throw new DnsException('Unknown type');
-        $old = $saved['config'] ?? [];
-        $config = [];
-        foreach ($class::fields() as $key => $field) {
-            $value = trim(Input::post("config_$key"));
-            $config[$key] = match (true) {
-                $value !== '' => $value,
-                $field['secret'] => $old[$key] ?? '',
-                default => $field['default'],
-            };
-            if ($config[$key] === '' && !($field['optional'] ?? false)) {
-                throw new ValidationException('EMPTY_SETTING', "{$field['label']} is missing", $key);
-            }
-        }
+        $config = self::postedConfig($class, $saved['config'] ?? []);
         $nameservers = preg_split('/[\s,]+/', Input::post('nameservers'), -1, PREG_SPLIT_NO_EMPTY);
         $backend = new $class($config);
         if ($backend->capabilities()->assignsNameservers) {
@@ -54,6 +42,32 @@ final class BackendsPage extends Page
             . implode(', ', array_slice($lost, 0, 5)) . (count($lost) > 5 ? '...' : '') . '. Check the account and the rights.' : '';
 
         return ["The DNS server \"$name\" answers, and was saved.$warning", ['backends']];
+    }
+
+    /**
+     * @param class-string<\DnsManager\Backend\Backend> $class
+     * @param array<string, string> $old
+     * @return array<string, string>
+     */
+    private static function postedConfig(string $class, array $old): array
+    {
+        $config = [];
+        foreach ($class::fields() as $key => $field) {
+            $value = trim(Input::post("config_$key"));
+            $config[$key] = match (true) {
+                $value !== '' => $value,
+                $field['secret'] => $old[$key] ?? '',
+                default => $field['default'],
+            };
+            if ($config[$key] === '' && !($field['optional'] ?? false)) {
+                throw new ValidationException('EMPTY_SETTING', "{$field['label']} is missing", $key);
+            }
+            if (isset($field['options']) && !in_array($config[$key], self::options($field, $old[$key] ?? null), true)) {
+                throw new ValidationException('INVALID_SETTING', "{$field['label']} is not one of the choices", $key);
+            }
+        }
+
+        return $config;
     }
 
     public function show(): void
@@ -81,9 +95,14 @@ final class BackendsPage extends Page
         $fields = $class::fields();
         $rows = ['Type' => $id === null ? $this->types($server['type']) : Html::e($class::label()), 'Name' => self::input('name', $value('name', $server['name']))];
         foreach ($fields as $key => $field) {
-            $rows[$field['label']] = $field['secret']
-                ? '<input type="password" name="' . Html::e("config_$key") . '" class="form-control input-inline" autocomplete="new-password"' . $unchanged . '> ' . Html::e($field['help'])
-                : self::input("config_$key", $value("config_$key", $server['config'][$key] ?? $field['default']), 'size="40"') . ' ' . Html::e($field['help']);
+            $saved = $server['config'][$key] ?? null;
+            $shown = $value("config_$key", $saved ?? $field['default']);
+            $options = self::options($field, $saved);
+            $rows[$field['label']] = match (true) {
+                $field['secret'] => '<input type="password" name="' . Html::e("config_$key") . '" class="form-control input-inline" autocomplete="new-password"' . $unchanged . '>',
+                (bool) $options => self::select("config_$key", array_combine($options, $options), $shown),
+                default => self::input("config_$key", $shown, 'size="40"'),
+            } . ' ' . Html::e($field['help']);
         }
         $rows['Nameservers'] = (new $class($server['config'] + array_map(static fn (array $field): string => $field['default'], $fields)))->capabilities()->assignsNameservers
             ? 'The provider picks them, for each zone. The page of a zone shows them.'
@@ -97,6 +116,17 @@ final class BackendsPage extends Page
         if ($id !== null) {
             echo '<br>' . $this->form(['backends'], ['action' => 'test', 'id' => $id], self::submit('Test', 'btn-default btn-sm'));
         }
+    }
+
+    /**
+     * What can be chosen for a setting, none if it is free text. A saved value that is not among
+     * the choices stays one, so that saving the form does not change it unnoticed.
+     *
+     * @return list<string>
+     */
+    private static function options(array $field, ?string $saved): array
+    {
+        return isset($field['options']) ? array_values(array_unique([...$field['options'], $saved ?? $field['default']])) : [];
     }
 
     /** The types a new server can have, as links to the form of each. */

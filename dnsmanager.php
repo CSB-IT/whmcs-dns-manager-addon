@@ -17,12 +17,15 @@ use DnsManager\Settings;
 
 function dnsmanager_config()
 {
+    // not in dnsmanager_upgrade(): WHMCS calls that only after it has read the settings it shows
+    Settings::upgrade();
+
     return [
         'name' => 'DNS Manager',
         'description' => 'DNS zones for clients, on interchangeable backends (PowerDNS, Amazon Route 53, Cloudflare), with an internal API for other modules.',
         'author' => 'CSB IT',
         'language' => 'english',
-        'version' => '1.0.0',
+        'version' => '1.1.0',
         'fields' => Settings::fields(),
     ];
 }

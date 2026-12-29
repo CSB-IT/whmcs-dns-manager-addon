@@ -7,6 +7,7 @@ use DnsManager\Input;
 use DnsManager\Name;
 use DnsManager\Owner;
 use DnsManager\Schema;
+use DnsManager\ZoneFile;
 use WHMCS\Database\Capsule;
 
 /** The kept copies of deleted zones, and the zones that could not be created yet. */
@@ -24,6 +25,10 @@ final class DeletedPage extends Page
 
     public function show(): void
     {
+        if (!Input::isPost() && Input::get('export') !== '') {
+            $copy = $this->dns->snapshots->get((int) Input::get('export'));
+            ZoneFile::download($copy->zone, ZoneFile::write($copy->zone, $copy->sets));
+        }
         echo self::info('Restoring brings back the records. DNSSEC has to be switched on again, and has new keys.');
         $query = Capsule::table(Schema::SNAPSHOTS)->where('expires_at', '>', time());
         $total = $query->count();
@@ -37,7 +42,8 @@ final class DeletedPage extends Page
             Html::e($row->reason),
             self::time($row->created_at),
             self::time($row->expires_at),
-            $this->form(['deleted'], ['action' => 'restore', 'id' => $row->id], self::submit('Restore', 'btn-default btn-xs')),
+            $this->form(['deleted'], ['action' => 'restore', 'id' => $row->id], self::submit('Restore', 'btn-default btn-xs')
+                . ' <a class="btn btn-default btn-xs" href="' . Html::e($this->url('deleted', ['export' => $row->id])) . '">Export</a>'),
         ], $rows, $owners));
         echo $this->pager($total, 'deleted');
 

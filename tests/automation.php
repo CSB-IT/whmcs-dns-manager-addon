@@ -10,6 +10,7 @@ use DnsManager\Owner;
 use DnsManager\Record;
 use DnsManager\RecordForm;
 use DnsManager\Schema;
+use DnsManager\Settings;
 use DnsManager\SoluteDnsImport;
 use DnsManager\Templates;
 use DnsManager\ZoneFile;
@@ -326,11 +327,32 @@ test('zones go when their domain or service goes', function () {
 
     automation()->sync(Owner::domain($ids['Active']), gone: true);
     check('domain about to be deleted', null, owner('active.com'));
-    settings(['delete_missing' => '', 'delete_statuses' => '']);
+    settings(['delete_expired' => '']);
+    Dns::zones()->create('expired.com', owner: Owner::domain($ids['Expired']));
+    Dns::zones()->create('fraud.com', owner: Owner::domain($ids['Fraud']));
+    automation()->run();
+    check('only one status switched off', ["domain #{$ids['Expired']}", null], [owner('expired.com'), owner('fraud.com')]);
+    settings(['delete_missing' => '', 'delete_cancelled' => '']);
     Dns::zones()->create('missing.com', owner: Owner::domain(9999));
     Capsule::table('tbldomains')->update(['status' => 'Cancelled']);
     automation()->run();
     check('everything switched off', [true, true], [owner('missing.com') !== null, owner('grace.com') !== null]);
+});
+
+test('the statuses of version 1.0 become switches', function () {
+    fresh();
+    check('by default all', ['Cancelled', 'Expired', 'Transferred Away', 'Fraud', 'Terminated'], Dns::instance()->settings->deleteStatuses());
+    settings(['delete_statuses' => ' expired,Cancelled, Redemption', 'delete_missing' => '']);
+    check('before the upgrade', ['Cancelled', 'Expired'], Dns::instance()->settings->deleteStatuses());
+    Settings::upgrade();
+    Settings::upgrade();
+    $saved = Capsule::table('tbladdonmodules')->orderBy('setting')->pluck('value', 'setting')->all();
+    check('stored', ['delete_cancelled' => 'on', 'delete_expired' => 'on', 'delete_fraud' => '', 'delete_missing' => '', 'delete_terminated' => '', 'delete_transferred' => ''], $saved);
+    settings([]);
+    check('after it', ['Cancelled', 'Expired'], Dns::instance()->settings->deleteStatuses());
+    fresh();
+    settings(['delete_statuses' => '']);
+    check('empty: never', [], Dns::instance()->settings->deleteStatuses());
 });
 
 test('a zone goes to whoever else has the name', function () {

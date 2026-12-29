@@ -23,6 +23,7 @@ use DnsManager\Owner;
 use DnsManager\Rdata;
 use DnsManager\Record;
 use DnsManager\Schema;
+use DnsManager\ZoneFile;
 use WHMCS\Database\Capsule;
 
 final class FakeBackends extends Backends
@@ -289,6 +290,8 @@ test('deletion keeps a copy', function () {
     check('gone', null, Dns::zones()->find('example.com'));
     check('assignment gone', 'none', Dns::ownership()->of('example.com')->type);
     $row = Capsule::table(Schema::SNAPSHOTS)->first();
+    $copy = Dns::snapshots()->get((int) $row->id);
+    check('the copy as a zone file', $export, ZoneFile::write($copy->zone, $copy->sets));
     check('14 days', 14 * 86400, $row->expires_at - $row->created_at);
     check('not purged yet', 0, Dns::snapshots()->purge());
     Dns::zones()->restore((int) $row->id);
@@ -369,5 +372,6 @@ test('a log that cannot be written does not undo the change', function () {
 require __DIR__ . '/automation.php';
 require __DIR__ . '/providers.php';
 require __DIR__ . '/pages.php';
+require __DIR__ . '/guards.php';
 
 finish();

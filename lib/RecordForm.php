@@ -12,7 +12,7 @@ final class RecordForm
     public const TYPES = ['A', 'AAAA', 'ALIAS', 'CAA', 'CNAME', 'HTTPS', 'MX', 'NS', 'SRV', 'SSHFP', 'TLSA', 'TXT'];
 
     /** The TTLs offered, in seconds. */
-    public const TTLS = [60, 300, 900, 3600, 14400, 86400, 604800];
+    public const TTLS = [60, 300, 600, 900, 1800, 3600, 7200, 14400, 43200, 86400, 604800];
 
     /** Types with the priority in a field of its own. */
     public const WITH_PRIORITY = ['MX', 'SRV'];
@@ -89,6 +89,35 @@ final class RecordForm
             'editable' => in_array($record->type, Rdata::TYPES, true),
             'disabled' => $record->disabled,
         ];
+    }
+
+    /**
+     * The TTLs to choose from.
+     *
+     * @param int[] $current what is set now, and has to be among them
+     * @return array<int, string> the labels by seconds
+     */
+    public static function ttls(array $current, int $max, Lang $lang): array
+    {
+        $ttls = array_unique([
+            ...array_filter(self::TTLS, static fn (int $ttl): bool => $ttl <= $max),
+            ...array_filter($current, static fn (int $ttl): bool => $ttl > 0),
+        ]);
+        sort($ttls);
+
+        return array_combine($ttls, array_map($lang->ttl(...), $ttls));
+    }
+
+    /**
+     * The types to choose from.
+     *
+     * @param string[] $offered
+     * @param string[] $current what is set now, and has to be among them
+     * @return list<string>
+     */
+    public static function types(array $offered, array $current): array
+    {
+        return array_values(array_unique(array_filter([...array_intersect(self::TYPES, $offered), ...$current])));
     }
 
     /** @return array{name: string, type: string, priority: string, content: string, ttl: string} an empty form */

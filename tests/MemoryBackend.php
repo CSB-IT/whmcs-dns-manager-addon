@@ -18,6 +18,7 @@ final class MemoryBackend implements Backend
     /** Creates the zone, but then says it did not answer; with $downAfter it stays away. */
     public bool $loseAnswer = false;
     public bool $downAfter = false;
+    public ?Closure $onCreate = null;
     public ?Closure $onDelete = null;
     public int $writes = 0;
     public int $asked = 0;
@@ -59,6 +60,9 @@ final class MemoryBackend implements Backend
         $this->check();
         if (isset($this->data[$name])) {
             throw new ZoneExists($name);
+        }
+        if ($this->onCreate) {
+            ($this->onCreate)();
         }
         $this->data[$name] = [];
         $this->write($name, $sets);
