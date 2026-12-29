@@ -75,7 +75,7 @@ test('the texts are complete in every language', function () {
         return $_ADDONLANG;
     };
     $english = $load('english');
-    foreach (['hungarian', 'german', 'slovenian'] as $language) {
+    foreach (['hungarian', 'german', 'slovenian', 'spanish'] as $language) {
         $texts = $load($language);
         check("$language: same keys", array_keys($english), array_keys($texts));
         foreach ($english as $key => $text) {
