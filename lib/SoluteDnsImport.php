@@ -59,9 +59,27 @@ final class SoluteDnsImport
                 Owner::SERVICE => $services[$owner->id] ?? null,
                 default => null,
             };
+            $lost = $owner->type !== Owner::CLIENT && $item === null ? "the $owner does not exist in WHMCS" : null;
+            if ($lost !== null) {
+                // deleted and added again: the name is still there, with another ID
+                $others = array_filter(
+                    $owner->type === Owner::DOMAIN ? $this->dns->ownership->domains($name) : $this->dns->ownership->services($name),
+                    static fn (object $other): bool => !$lifecycle->isOver($other->status ?? $other->domainstatus)
+                );
+                usort($others, static fn (object $a, object $b): int => self::rank($b, (int) $row->client_id) <=> self::rank($a, (int) $row->client_id));
+                if ($others) {
+                    $found = $owner->type === Owner::DOMAIN ? Owner::domain((int) $others[0]->id) : Owner::service((int) $others[0]->id);
+                    if ((int) $others[0]->userid === (int) $row->client_id) {
+                        [$owner, $lost] = [$found, null];
+                        $item = $owner->type === Owner::DOMAIN ? $domains[$owner->id] : $services[$owner->id];
+                    } else {
+                        $lost .= ", but client #{$others[0]->userid} has $name as $found; SoluteDNS has the zone at client #{$row->client_id}";
+                    }
+                }
+            }
             $problem = match (true) {
                 !isset($zones[$name]) => 'the DNS server has no such zone',
-                $owner->type !== Owner::CLIENT && $item === null => "the $owner does not exist in WHMCS",
+                $lost !== null => $lost,
                 $item !== null && Name::tryZone((string) $item->domain) !== $name => "the $owner is now {$item->domain}",
                 $item !== null && (int) $item->userid !== (int) $row->client_id => "SoluteDNS has it at client #{$row->client_id}, but the $owner belongs to client #{$item->userid}",
                 !isset($clients[(int) $row->client_id]) => "client #{$row->client_id} does not exist",
@@ -110,6 +128,12 @@ final class SoluteDnsImport
         }
 
         return $result;
+    }
+
+    /** @return list<bool> Active ones first, then the client's own: an order does not count against somebody's Active domain */
+    private static function rank(object $item, int $client): array
+    {
+        return [($item->status ?? $item->domainstatus) === 'Active', (int) $item->userid === $client];
     }
 
     /** @return array<string, Zone> by name, without those of providers: SoluteDNS wrote only to PowerDNS */

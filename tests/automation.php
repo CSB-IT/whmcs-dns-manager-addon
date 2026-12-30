@@ -576,4 +576,29 @@ test('SoluteDNS import', function () {
     check('imported', ['imported' => 6, 'left' => 0, 'errors' => []], $import->run());
     check('owners', ["domain #$domain", "service #$service", 'client #2'], [owner('domain.com'), owner('service.com'), owner('client.com')]);
     check('repeated', [0, 6], [$import->run()['imported'], $import->plan()['done']]);
+
+    // deleted from WHMCS and added again
+    $solute('d', 'again.com', 1, 998);
+    domain(1, 'again.com', 'Cancelled');
+    $again = domain(1, 'again.com', 'Active');
+    domain(1, 'again.com', 'Pending');
+    domain(2, 'again.com', 'Active');
+    $solute('p', 'service-again.com', 2, 997);
+    $serviceAgain = service(2, 'service-again.com', 1, 'Active');
+    $solute('d', 'other-client.com', 1, 996);
+    $other = domain(2, 'other-client.com', 'Active');
+    $solute('d', 'only-over.com', 1, 995);
+    domain(1, 'only-over.com', 'Expired');
+    $solute('d', 'ordered.com', 1, 994);
+    domain(1, 'ordered.com', 'Pending');
+    domain(2, 'ordered.com', 'Active');
+    foreach (['again.com', 'service-again.com', 'other-client.com', 'only-over.com', 'ordered.com'] as $name) {
+        $one->data[$name] = [];
+    }
+    $plan = $import->plan();
+    check('found by name', ['again.com' => "domain #$again", 'service-again.com' => "service #$serviceAgain"], array_map(strval(...), $plan['ready']));
+    check('not if it is over', 'the domain #995 does not exist in WHMCS', $plan['problems']['only-over.com']);
+    check('not that of another client', "the domain #996 does not exist in WHMCS, but client #2 has other-client.com as domain #$other; SoluteDNS has the zone at client #1", $plan['problems']['other-client.com']);
+    check('a mere order does not get it', true, str_contains($plan['problems']['ordered.com'], 'but client #2 has'));
+    check('imported by name', 2, $import->run()['imported']);
 });
