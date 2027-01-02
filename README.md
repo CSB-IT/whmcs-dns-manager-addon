@@ -6,7 +6,7 @@ What it does:
 
 - **Zones for orders.** Ordering a domain, or a product with a DNS template, creates the zone at checkout, so the client can prepare the records before a transfer.
 - **Clean-up.** The zone of a cancelled, expired or transferred domain (each status is a switch in the settings) is taken off the DNS server at once. A copy of its records is kept for 14 days, and can be restored or downloaded as a zone file.
-- **Client area page** (`index.php?m=dnsmanager`) with the client's zones, a record editor, and export and import of the zone as a file, in Czech, English, German, Hungarian, Polish, Slovenian and Spanish.
+- **Client area page** (`index.php?m=dnsmanager`) with the client's zones, a record editor, and export and import of the zone as a file, in Chinese (simplified), Czech, English, German, Hungarian, Polish, Romanian, Slovenian and Spanish.
 - **Admin page** with every zone: its records in one table where many can be changed, added and deleted with one save, DNSSEC, zone file export and import, and its owner. Also the templates, deleted zones and a log of the changes.
 - **Import from SoluteDNS**: which zone belongs to which domain, service or client.
 
